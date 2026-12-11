@@ -1,0 +1,79 @@
+name: Delala Car Brokerage Pipeline
+
+on:
+  schedule:
+    # Run every 6 hours (cron: 0 */6 * * *)
+    - cron: '0 */6 * * *'
+  workflow_dispatch:  # Allow manual trigger
+
+jobs:
+  scrape-and-process:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ffmpeg \
+            libavcodec-extra \
+            fonts-dejavu \
+            fonts-liberation \
+            fonts-freefont-ttf
+
+      - name: Install Python dependencies
+        run: |
+          cd python_worker
+          pip install -r requirements.txt
+
+      - name: Install Playwright browsers
+        run: |
+          playwright install chromium
+
+      - name: Create environment file
+        run: |
+          cd python_worker
+          cat > .env << EOF
+          TG_API_ID=${{ secrets.TG_API_ID }}
+          TG_API_HASH=${{ secrets.TG_API_HASH }}
+          TG_PHONE=${{ secrets.TG_PHONE }}
+          TG_MY_USER_ID=${{ secrets.TG_MY_USER_ID }}
+          N8N_INGEST_WEBHOOK=${{ secrets.N8N_INGEST_WEBHOOK }}
+          GOOGLE_SHEET_ID=${{ secrets.GOOGLE_SHEET_ID }}
+          GOOGLE_SERVICE_ACCOUNT_BASE64=${{ secrets.GOOGLE_SERVICE_ACCOUNT_BASE64 }}
+          TG_CHANNELS_TO_SCRAPE=${{ secrets.TG_CHANNELS_TO_SCRAPE }}
+          JIJI_BASE_URL=${{ secrets.JIJI_BASE_URL }}
+          JIJI_ADDIS_ABABA_CARS_URL=${{ secrets.JIJI_ADDIS_ABABA_CARS_URL }}
+          VIDEO_WIDTH=1080
+          VIDEO_HEIGHT=1920
+          VIDEO_SLIDE_DURATION=3
+          FFMPEG_PRESET=medium
+          FFMPEG_CRF=23
+          VIDEO_BADGE_TEXT=VERIFIED DEAL • ADDIS ABABA
+          LISTING_ID_START=1
+          LOG_LEVEL=INFO
+          EOF
+
+      - name: Run scraping pipeline
+        run: |
+          cd python_worker
+          python main.py
+
+      - name: Upload logs as artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pipeline-logs
+          path: |
+            python_worker/*.log
+            /tmp/car_images/
+          retention-days: 1

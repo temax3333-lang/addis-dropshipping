@@ -1,0 +1,47 @@
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Google Service Account
+service_account.json
+*.json
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+ENV/
+.venv
+
+# Telegram sessions
+*.session
+*.session-journal
+tg_session*
+sender_session*
+
+# Temporary files
+/tmp/
+*.tmp
+*.log
+
+# n8n data
+.n8n/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Render
+render-blueprint.yaml

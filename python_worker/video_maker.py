@@ -1,0 +1,358 @@
+"""
+Video Generator for TikTok Car Listings
+Creates 9:16 (1080x1920) vertical slideshow videos with:
+- Blurred background fill
+- Top badge (VERIFIED DEAL • ADDIS ABABA)
+- ETB price banner
+- Listing ID (#ADxxxx)
+"""
+
+import os
+import logging
+import subprocess
+from typing import List, Optional
+from PIL import Image, ImageDraw, ImageFont
+from dotenv import load_dotenv
+
+load_dotenv()
+
+logging.basicConfig(level=os.getenv('LOG_LEVEL', 'INFO'))
+logger = logging.getLogger(__name__)
+
+
+class VideoMaker:
+    """Generates vertical slideshow videos for TikTok."""
+
+    # Video dimensions (9:16 vertical)
+    WIDTH = int(os.getenv('VIDEO_WIDTH', '1080'))
+    HEIGHT = int(os.getenv('VIDEO_HEIGHT', '1920'))
+
+    # Configuration
+    SLIDE_DURATION = int(os.getenv('VIDEO_SLIDE_DURATION', '3'))
+    BADGE_TEXT = os.getenv('VIDEO_BADGE_TEXT', 'VERIFIED DEAL • ADDIS ABABA')
+    FFMPEG_PRESET = os.getenv('FFMPEG_PRESET', 'medium')
+    FFMPEG_CRF = int(os.getenv('FFMPEG_CRF', '23'))
+
+    # Colors
+    BADGE_BG_COLOR = (30, 30, 30)  # Dark gray
+    BADGE_TEXT_COLOR = (255, 255, 255)  # White
+    PRICE_BG_COLOR = (0, 150, 136)  # Teal
+    PRICE_TEXT_COLOR = (255, 255, 255)  # White
+    ID_TEXT_COLOR = (255, 255, 255)  # White
+
+    def __init__(self):
+        """Initialize the video maker."""
+        self.temp_dir = '/tmp/video_frames'
+        os.makedirs(self.temp_dir, exist_ok=True)
+
+    def _get_font(self, size: int) -> ImageFont.FreeTypeFont:
+        """Get a font with specified size."""
+        try:
+            # Try to use a system font that supports Unicode
+            font_paths = [
+                '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
+                '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf',
+                '/usr/share/fonts/truetype/freefont/FreeSansBold.ttf',
+                '/System/Library/Fonts/Helvetica.ttc',  # macOS
+            ]
+            for path in font_paths:
+                if os.path.exists(path):
+                    return ImageFont.truetype(path, size)
+        except Exception:
+            pass
+        # Fallback to default
+        return ImageFont.load_default()
+
+    def _create_blurred_background(self, image_path: str) -> Image.Image:
+        """Create a blurred version of the image for background."""
+        try:
+            img = Image.open(image_path)
+            # Resize to cover canvas
+            img_ratio = img.width / img.height
+            canvas_ratio = self.WIDTH / self.HEIGHT
+
+            if img_ratio > canvas_ratio:
+                # Image is wider - scale by height
+                new_height = self.HEIGHT
+                new_width = int(new_height * img_ratio)
+            else:
+                # Image is taller - scale by width
+                new_width = self.WIDTH
+                new_height = int(new_width / img_ratio)
+
+            img = img.resize((new_width, new_height), Image.Resampling.LANCZOS)
+
+            # Center crop
+            left = (new_width - self.WIDTH) // 2
+            top = (new_height - self.HEIGHT) // 2
+            img = img.crop((left, top, left + self.WIDTH, top + self.HEIGHT))
+
+            # Apply blur
+            img = img.filter(ImageFilter.GaussianBlur(radius=20))
+
+            return img
+        except Exception as e:
+            logger.error(f"Error creating blurred background: {e}")
+            # Return solid dark background as fallback
+            return Image.new('RGB', (self.WIDTH, self.HEIGHT), (20, 20, 20))
+
+    def _add_badge(self, img: Image.Image) -> Image.Image:
+        """Add the top badge to the image."""
+        draw = ImageDraw.Draw(img)
+        font = self._get_font(36)
+
+        # Badge dimensions
+        badge_height = 80
+        badge_y = 20
+
+        # Draw badge background
+        draw.rectangle(
+            [(20, badge_y), (self.WIDTH - 20, badge_y + badge_height)],
+            fill=self.BADGE_BG_COLOR,
+            outline=(255, 255, 255),
+            width=2
+        )
+
+        # Draw badge text
+        text_bbox = draw.textbbox((0, 0), self.BADGE_TEXT, font=font)
+        text_width = text_bbox[2] - text_bbox[0]
+        text_x = (self.WIDTH - text_width) // 2
+        text_y = badge_y + (badge_height - (text_bbox[3] - text_bbox[1])) // 2
+
+        draw.text((text_x, text_y), self.BADGE_TEXT, font=font, fill=self.BADGE_TEXT_COLOR)
+
+        return img
+
+    def _add_price_banner(self, img: Image.Image, price_etb: int) -> Image.Image:
+        """Add the price banner at the bottom."""
+        draw = ImageDraw.Draw(img)
+        font = self._get_font(52)
+
+        # Format price
+        price_text = f"{price_etb:,} ETB"
+
+        # Banner dimensions
+        banner_height = 100
+        banner_y = self.HEIGHT - banner_height - 20
+
+        # Draw banner background
+        draw.rectangle(
+            [(20, banner_y), (self.WIDTH - 20, banner_y + banner_height)],
+            fill=self.PRICE_BG_COLOR,
+            outline=(255, 255, 255),
+            width=2
+        )
+
+        # Draw price text
+        text_bbox = draw.textbbox((0, 0), price_text, font=font)
+        text_width = text_bbox[2] - text_bbox[0]
+        text_x = (self.WIDTH - text_width) // 2
+        text_y = banner_y + (banner_height - (text_bbox[3] - text_bbox[1])) // 2
+
+        draw.text((text_x, text_y), price_text, font=font, fill=self.PRICE_TEXT_COLOR)
+
+        return img
+
+    def _add_listing_id(self, img: Image.Image, listing_id: str) -> Image.Image:
+        """Add the listing ID overlay."""
+        draw = ImageDraw.Draw(img)
+        font = self._get_font(32)
+
+        # Position - right side, middle
+        id_text = listing_id
+        text_bbox = draw.textbbox((0, 0), id_text, font=font)
+        text_width = text_bbox[2] - text_bbox[0]
+        text_height = text_bbox[3] - text_bbox[1]
+
+        x = self.WIDTH - text_width - 30
+        y = (self.HEIGHT - text_height) // 2
+
+        # Draw semi-transparent background
+        from PIL import ImageColor
+        overlay = Image.new('RGBA', (text_width + 20, text_height + 20), (0, 0, 0, 180))
+        img.paste(overlay, (x - 10, y - 10), overlay)
+
+        # Draw text
+        draw.text((x, y), id_text, font=font, fill=self.ID_TEXT_COLOR)
+
+        return img
+
+    def _create_slide(self, image_path: str, price_etb: int, listing_id: str, index: int) -> str:
+        """Create a single slide frame."""
+        try:
+            # Create blurred background
+            bg = self._create_blurred_background(image_path)
+
+            # Load and center the main image
+            main_img = Image.open(image_path)
+
+            # Calculate main image size (80% of canvas)
+            main_width = int(self.WIDTH * 0.85)
+            main_height = int(self.HEIGHT * 0.6)
+
+            # Resize main image maintaining aspect ratio
+            img_ratio = main_img.width / main_img.height
+            target_ratio = main_width / main_height
+
+            if img_ratio > target_ratio:
+                new_width = main_width
+                new_height = int(main_width / img_ratio)
+            else:
+                new_height = main_height
+                new_width = int(main_height * img_ratio)
+
+            main_img = main_img.resize((new_width, new_height), Image.Resampling.LANCZOS)
+
+            # Center the main image on the background
+            main_x = (self.WIDTH - new_width) // 2
+            main_y = (self.HEIGHT - new_height) // 2 - 50  # Slightly offset up
+
+            # Paste main image onto background
+            bg.paste(main_img, (main_x, main_y))
+
+            # Add overlays
+            bg = self._add_badge(bg)
+            bg = self._add_price_banner(bg, price_etb)
+            bg = self._add_listing_id(bg, listing_id)
+
+            # Save frame
+            frame_path = os.path.join(self.temp_dir, f'frame_{index:04d}.jpg')
+            bg.save(frame_path, quality=95)
+
+            return frame_path
+
+        except Exception as e:
+            logger.error(f"Error creating slide from {image_path}: {e}")
+            return None
+
+    def create_video(
+        self,
+        image_paths: List[str],
+        price_etb: int,
+        listing_id: str,
+        output_path: str
+    ) -> Optional[str]:
+        """
+        Create a slideshow video from images.
+
+        Args:
+            image_paths: List of paths to source images
+            price_etb: Price in ETB
+            listing_id: Listing ID (e.g., #AD0001)
+            output_path: Path to save the output video
+
+        Returns:
+            Path to the created video or None if failed
+        """
+        if not image_paths:
+            logger.error("No images provided")
+            return None
+
+        # Create frames
+        frame_paths = []
+        for i, img_path in enumerate(image_paths[:5]):  # Max 5 images
+            frame_path = self._create_slide(img_path, price_etb, listing_id, i)
+            if frame_path:
+                frame_paths.append(frame_path)
+
+        if not frame_paths:
+            logger.error("No frames created")
+            return None
+
+        try:
+            # Build FFmpeg command
+            # Create input file list for concat
+            concat_file = os.path.join(self.temp_dir, 'concat.txt')
+            with open(concat_file, 'w') as f:
+                for frame_path in frame_paths:
+                    f.write(f"file '{frame_path}'\n")
+                    f.write(f"duration {self.SLIDE_DURATION}\n")
+                # Add last frame with explicit duration
+                f.write(f"file '{frame_paths[-1]}'\n")
+
+            # FFmpeg command
+            cmd = [
+                'ffmpeg',
+                '-y',  # Overwrite output
+                '-f', 'concat',
+                '-safe', '0',
+                '-i', concat_file,
+                '-vf', f'fps=1/{self.SLIDE_DURATION}',
+                '-c:v', 'libx264',
+                '-preset', self.FFMPEG_PRESET,
+                '-crf', str(self.FFMPEG_CRF),
+                '-pix_fmt', 'yuv420p',
+                '-movflags', '+faststart',
+                output_path
+            ]
+
+            logger.info(f"Running FFmpeg: {' '.join(cmd)}")
+            result = subprocess.run(cmd, capture_output=True, text=True)
+
+            if result.returncode != 0:
+                logger.error(f"FFmpeg error: {result.stderr}")
+                return None
+
+            logger.info(f"Video created: {output_path}")
+            return output_path
+
+        except Exception as e:
+            logger.error(f"Error creating video: {e}")
+            return None
+        finally:
+            # Clean up frames
+            for frame_path in frame_paths:
+                try:
+                    os.remove(frame_path)
+                except:
+                    pass
+
+    def generate_hashtags(self, make: str, model: str) -> str:
+        """Generate hashtags for the video."""
+        base_tags = "#AddisAbaba #EthiopiaCars #BYDEthiopia"
+
+        # Add make-specific tags
+        make_tags = {
+            'Toyota': '#ToyotaEthiopia',
+            'BYD': '#BYDEthiopia',
+            'Volkswagen': '#VWEthiopia',
+            'VW': '#VWEthiopia',
+            'Hyundai': '#HyundaiEthiopia',
+            'Kia': '#KiaEthiopia',
+        }
+
+        tag = make_tags.get(make, '')
+        if model:
+            tag += f' #{make}{model}Ethiopia'.replace(' ', '')
+
+        return f"{base_tags} {tag}".strip()
+
+
+# Import ImageFilter at module level
+from PIL import ImageFilter
+
+
+async def main():
+    """Test the video maker."""
+    maker = VideoMaker()
+
+    # Create a test image
+    test_img = Image.new('RGB', (1080, 1920), color='blue')
+    test_path = '/tmp/test_image.jpg'
+    test_img.save(test_path)
+
+    video_path = maker.create_video(
+        [test_path],
+        2650000,
+        '#AD0001',
+        '/tmp/test_video.mp4'
+    )
+
+    if video_path:
+        print(f"Video created: {video_path}")
+        print(f"Hashtags: {maker.generate_hashtags('Toyota', 'Vitz')}")
+
+
+if __name__ == '__main__':
+    import asyncio
+    asyncio.run(main())

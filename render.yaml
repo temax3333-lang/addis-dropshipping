@@ -1,0 +1,60 @@
+services:
+  - type: web
+    name: delala-n8n
+    env: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    envVars:
+      - key: N8N_PORT
+        value: "5678"
+      - key: N8N_PROTOCOL
+        value: https
+      - key: N8N_HOST
+        value: delala-n8n.onrender.com
+      - key: WEBHOOK_URL
+        value: https://delala-n8n.onrender.com/
+      - key: DB_TYPE
+        value: postgresdb
+      - key: DB_POSTGRESDB_HOST
+        fromDatabase:
+          name: delala-n8n-db
+          property: host
+      - key: DB_POSTGRESDB_PORT
+        fromDatabase:
+          name: delala-n8n-db
+          property: port
+      - key: DB_POSTGRESDB_DATABASE
+        fromDatabase:
+          name: delala-n8n-db
+          property: database
+      - key: DB_POSTGRESDB_USER
+        fromDatabase:
+          name: delala-n8n-db
+          property: user
+      - key: DB_POSTGRESDB_PASSWORD
+        fromDatabase:
+          name: delala-n8n-db
+          property: password
+      - key: N8N_ENCRYPTION_KEY
+        generateValue: true
+      - key: NODE_ENV
+        value: production
+      - key: N8N_EMAIL_MODE
+        value: smtp
+      - key: N8N_SMTP_HOST
+        value: smtp.gmail.com
+      - key: N8N_SMTP_PORT
+        value: "587"
+      - key: N8N_SMTP_USER
+        sync: false
+      - key: N8N_SMTP_PASS
+        sync: false
+      - key: N8N_SMTP_SENDER
+        sync: false
+
+databases:
+  - name: delala-n8n-db
+    databaseName: n8n
+    user: n8n_user
