@@ -1,7 +1,7 @@
 """
 Jiji Ethiopia Car Listings Scraper
-Scrapes car listings from Jiji Ethiopia (Addis Ababa) using Playwright.
-Extracts car details, prices, and images.
+Uses Jiji's internal JSON API (/api_web/v1/listing) instead of HTML scraping.
+Returns structured listing data including price, images, and region.
 """
 
 import os
@@ -10,7 +10,10 @@ import logging
 import asyncio
 from typing import List, Dict, Optional
 from datetime import datetime
-from playwright.async_api import async_playwright
+
+import httpx
+from PIL import Image
+from io import BytesIO
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -18,39 +21,49 @@ load_dotenv()
 logging.basicConfig(level=os.getenv('LOG_LEVEL', 'INFO'))
 logger = logging.getLogger(__name__)
 
+USER_AGENT = (
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+    'AppleWebKit/537.36 (KHTML, like Gecko) '
+    'Chrome/120.0.0.0 Safari/537.36'
+)
+
 
 class JijiCarScraper:
-    """Scrapes car listings from Jiji Ethiopia."""
+    """Scrapes car listings from Jiji Ethiopia via the internal listing API."""
 
-    # Target vehicles - prioritize EVs and popular Toyotas
     TARGET_MAKES = ['toyota', 'byd', 'volkswagen', 'vw', 'hyundai', 'kia', 'nissan', 'mitsubishi']
+    MAKE_DISPLAY = {
+        'toyota': 'Toyota', 'byd': 'BYD', 'volkswagen': 'Volkswagen', 'vw': 'Volkswagen',
+        'hyundai': 'Hyundai', 'kia': 'Kia', 'nissan': 'Nissan', 'mitsubishi': 'Mitsubishi',
+    }
 
-    # Base URL
     BASE_URL = os.getenv('JIJI_BASE_URL', 'https://jiji.com.et')
-    ADDIS_ABABA_URL = os.getenv('JIJI_ADDIS_ABABA_CARS_URL', 'https://jiji.com.et/cars/addis-ababa')
+    LISTING_API = f"{BASE_URL}/api_web/v1/listing"
+    # 'vehicles' slug covers all vehicle categories; we filter to cars below
+    CATEGORY_SLUG = os.getenv('JIJI_CATEGORY_SLUG', 'vehicles')
+    TARGET_REGION = os.getenv('JIJI_REGION', 'Addis Ababa')
+    MAX_IMAGES = 5
+    MAX_PAGES = 10  # safety cap: 20 ads/page
 
     def __init__(self):
-        """Initialize the scraper."""
-        self.playwright = None
-        self.browser = None
-        self.page = None
+        self.client = httpx.AsyncClient(
+            headers={'User-Agent': USER_AGENT, 'Accept': 'application/json'},
+            timeout=30,
+            follow_redirects=True,
+        )
 
     async def start(self):
-        """Start the browser."""
-        self.playwright = await async_playwright().start()
-        self.browser = await self.playwright.chromium.launch(headless=True)
-        self.page = await self.browser.new_page()
+        """Kept for interface compatibility — httpx client is ready in __init__."""
 
     async def stop(self):
-        """Stop the browser."""
-        if self.browser:
-            await self.browser.close()
-        if self.playwright:
-            await self.playwright.stop()
+        """Close the HTTP client."""
+        await self.client.aclose()
+
+    # ------------------------------------------------------------------
+    # Parsing helpers
+    # ------------------------------------------------------------------
 
     def _extract_price(self, text: str) -> Optional[int]:
-        """Extract price in ETB from text."""
-        # Jiji formats prices like "Br 2,650,000" or "2,650,000"
         patterns = [
             r'[\s,]?([\d,]+)\s*Br',
             r'[\s,]?([\d,]+)\s*ETB',
@@ -59,204 +72,215 @@ class JijiCarScraper:
         for pattern in patterns:
             match = re.search(pattern, text)
             if match:
-                price_str = match.group(1).replace(',', '')
                 try:
-                    return int(price_str)
+                    return int(match.group(1).replace(',', ''))
                 except ValueError:
                     continue
         return None
 
-    def _extract_phone(self, text: str) -> Optional[str]:
-        """Extract phone number from text."""
-        patterns = [
-            r'\+251\d{9}',
-            r'09\d{8}',
-            r'251\d{9}',
-        ]
-        for pattern in patterns:
-            match = re.search(pattern, text)
+    def _extract_year(self, *texts: str) -> Optional[int]:
+        for text in texts:
+            if not text:
+                continue
+            match = re.search(r'\b(19[9]\d|20[0-2]\d)\b', text)
             if match:
-                phone = match.group()
-                if phone.startswith('09'):
-                    phone = '+251' + phone[1:]
-                elif phone.startswith('251') and not phone.startswith('+'):
-                    phone = '+' + phone
-                return phone
+                return int(match.group(1))
         return None
 
+    def _parse_details(self, details: str) -> Dict[str, str]:
+        """Parse 'Make:X\\nModel:Y\\nYear: Z' style details into a dict."""
+        result = {}
+        for line in (details or '').split('\n'):
+            if ':' in line:
+                key, value = line.split(':', 1)
+                result[key.strip().lower()] = value.strip()
+        return result
+
+    def _extract_make_model(self, advert: Dict) -> tuple:
+        """Extract (make, model) from details block, falling back to title."""
+        details = self._parse_details(advert.get('details', ''))
+        make = (details.get('make') or '').strip()
+        model = (details.get('model') or '').strip()
+
+        # Normalize messy makes like "BYD plug-In Hybrid" -> "BYD"
+        normalized = self._normalize_make(make)
+        if normalized:
+            make = normalized
+        elif not make:
+            make = self._normalize_make(advert.get('title', '') + ' ' + advert.get('details', ''))
+        if make and not model:
+            # try title: "Toyota Hilux Revo ... 2021" -> model words between make and year
+            title = advert.get('title', '')
+            rest = re.sub(re.escape(make), '', title, flags=re.IGNORECASE)
+            rest = re.sub(r'\b(19[9]\d|20[0-2]\d)\b.*$', '', rest).strip()
+            rest = re.sub(r'\b(gray|grey|white|black|silver|red|blue|brown|beige|gold|green)\b.*$', '', rest, flags=re.IGNORECASE).strip()
+            if rest:
+                model = rest.split()[0].capitalize()
+        return make or None, model or None
+
     def _normalize_make(self, text: str) -> Optional[str]:
-        """Normalize car make from text."""
         text_lower = text.lower()
         for make in self.TARGET_MAKES:
             if make in text_lower:
-                if make == 'vw':
-                    return 'Volkswagen'
-                return make.capitalize()
+                return self.MAKE_DISPLAY[make]
         return None
 
+    def _attrs_dict(self, advert: Dict) -> Dict[str, any]:
+        return {a['name'].lower(): a.get('value') for a in advert.get('attrs', []) if a.get('name')}
+
+    def _canonical_url(self, advert: Dict) -> str:
+        """Build a stable canonical URL from region/slug/guid for dedup."""
+        guid = advert.get('guid', '')
+        region_slug = advert.get('region_slug', '')
+        slug = advert.get('slug', '')
+        if guid:
+            return f"{self.BASE_URL}/{region_slug}/cars/{slug}-{guid}.html"
+        url = advert.get('url', '')
+        path = url.split('?')[0]
+        return f"{self.BASE_URL}{path}"
+
+    # ------------------------------------------------------------------
+    # Image download (webp -> jpg via Pillow)
+    # ------------------------------------------------------------------
+
     async def _download_image(self, url: str, listing_id: str, index: int) -> Optional[str]:
-        """Download an image and return local path."""
         try:
             os.makedirs(f'/tmp/car_images/{listing_id}', exist_ok=True)
             file_path = f'/tmp/car_images/{listing_id}/jiji_{index}.jpg'
 
-            # Use the page to download the image
-            response = await self.page.goto(url)
-            if response and response.ok:
-                with open(file_path, 'wb') as f:
-                    f.write(await response.body())
-                return file_path
+            resp = await self.client.get(url)
+            resp.raise_for_status()
+
+            img = Image.open(BytesIO(resp.content))
+            if img.mode != 'RGB':
+                img = img.convert('RGB')
+            img.save(file_path, 'JPEG', quality=90)
+            return file_path
         except Exception as e:
             logger.error(f"Error downloading image {url}: {e}")
         return None
 
-    async def scrape_listing_page(self, listing_url: str) -> Optional[Dict]:
-        """
-        Scrape a single listing page.
+    # ------------------------------------------------------------------
+    # Listing conversion
+    # ------------------------------------------------------------------
 
-        Args:
-            listing_url: URL of the listing page
+    def _advert_to_listing(self, advert: Dict, temp_id: str, image_paths: List[str]) -> Optional[Dict]:
+        if not image_paths:
+            return None
 
-        Returns:
-            Dict containing listing data or None if failed
-        """
+        details = self._parse_details(advert.get('details', ''))
+        attrs = self._attrs_dict(advert)
+        make, model = self._extract_make_model(advert)
+
+        price = None
+        price_obj = advert.get('price_obj') or {}
+        if isinstance(price_obj.get('value'), (int, float)):
+            price = int(price_obj['value'])
+        if price is None:
+            price = self._extract_price(advert.get('price_title', ''))
+
+        year = self._extract_year(
+            details.get('year', ''),
+            advert.get('title', ''),
+            advert.get('details', '')
+        )
+
+        mileage = attrs.get('mileage')
+        transmission = attrs.get('transmission')
+
+        return {
+            'source': 'jiji',
+            'listing_url': self._canonical_url(advert),
+            'post_url': self._canonical_url(advert),
+            'temp_id': temp_id,
+            'raw_text': f"{advert.get('title', '')}\n{advert.get('details', '')}",
+            'seller_phone': None,
+            'price_etb': price,
+            'year': year,
+            'make': make,
+            'model': model,
+            'mileage_km': mileage if isinstance(mileage, (int, float)) else 0,
+            'transmission': transmission or 'Unknown',
+            'location': advert.get('region_item_text') or advert.get('region', self.TARGET_REGION),
+            'image_paths': image_paths,
+            'image_urls': [img['url'] for img in advert.get('images', [])[:self.MAX_IMAGES]],
+            'scraped_at': datetime.now().isoformat(),
+        }
+
+    # ------------------------------------------------------------------
+    # Public API (same interface as before)
+    # ------------------------------------------------------------------
+
+    async def _fetch_page(self, page: int) -> Optional[Dict]:
         try:
-            await self.page.goto(listing_url, wait_until='networkidle')
-            await self.page.wait_for_timeout(1000)  # Additional wait for dynamic content
-
-            # Extract basic info
-            title = await self.page.locator('h1').first.text_content() or ''
-            price_text = await self.page.locator('[class*="price"], [data-testid="price"]').first.text_content() or ''
-            price = self._extract_price(price_text)
-
-            # Extract description
-            description = ''
-            desc_selector = await self.page.locator('[class*="description"], [data-testid="description"]').first
-            if desc_selector:
-                description = await desc_selector.text_content() or ''
-
-            # Extract specifications
-            specs = {}
-            spec_items = await self.page.locator('[class*="attribute"], [class*="spec"]').all()
-            for item in spec_items:
-                text = await item.text_content() or ''
-                if ':' in text:
-                    key, value = text.split(':', 1)
-                    specs[key.strip().lower()] = value.strip()
-
-            # Extract year
-            year = None
-            for key in ['year', 'model year', 'አመት']:
-                if key in specs:
-                    year_match = re.search(r'\d{4}', specs[key])
-                    if year_match:
-                        year = int(year_match.group())
-                        break
-
-            # Extract make
-            make = self._normalize_make(title + ' ' + description)
-
-            # Extract model (simplified - take first word after make if present)
-            model = None
-            if make and make.lower() in title.lower():
-                model_part = title.lower().replace(make.lower(), '').strip()
-                if model_part:
-                    model = model_part.split()[0].capitalize() if model_part.split() else None
-
-            # Extract phone from description or seller info
-            phone = self._extract_phone(description)
-            if not phone:
-                seller_text = await self.page.locator('[class*="seller"], [class*="phone"]').first.text_content() or ''
-                phone = self._extract_phone(seller_text)
-
-            # Extract images
-            image_urls = []
-            image_elements = await self.page.locator('img[class*="gallery"], img[class*="thumb"]').all()
-            for img in image_elements[:5]:  # Max 5 images
-                src = await img.get_attribute('src')
-                if src and not src.startswith('data:'):
-                    image_urls.append(src)
-
-            # Extract location
-            location = 'Addis Ababa'  # Default since we're filtering by Addis Ababa
-            location_elem = await self.page.locator('[class*="location"], [class*="address"]').first
-            if location_elem:
-                loc_text = await location_elem.text_content() or ''
-                if loc_text:
-                    location = loc_text.strip()
-
-            # Generate temp ID
-            temp_id = f"TEMP_{hash(listing_url) % 1000000}"
-
-            # Download images
-            image_paths = []
-            for i, url in enumerate(image_urls):
-                path = await self._download_image(url, temp_id, i)
-                if path:
-                    image_paths.append(path)
-
-            if image_paths:  # Only return if we have images
-                return {
-                    'source': 'jiji',
-                    'listing_url': listing_url,
-                    'raw_text': f"{title}\n{description}",
-                    'seller_phone': phone,
-                    'price_etb': price,
-                    'year': year,
-                    'make': make,
-                    'model': model,
-                    'location': location,
-                    'image_paths': image_paths,
-                    'image_urls': image_urls,
-                    'scraped_at': datetime.now().isoformat()
-                }
-
+            resp = await self.client.get(
+                self.LISTING_API,
+                params={
+                    'slug': self.CATEGORY_SLUG,
+                    'init_page': 'true',
+                    'page': page,
+                    'webp': 'true',
+                    'sort': 'new',
+                },
+            )
+            resp.raise_for_status()
+            return resp.json()
         except Exception as e:
-            logger.error(f"Error scraping listing {listing_url}: {e}")
-
-        return None
+            logger.error(f"Error fetching Jiji API page {page}: {e}")
+            return None
 
     async def scrape_category(self, max_listings: int = 30) -> List[Dict]:
         """
-        Scrape car listings from the Addis Ababa category page.
+        Scrape newest car listings in the target region via the JSON API.
 
         Args:
-            max_listings: Maximum number of listings to scrape
+            max_listings: Maximum number of listings to return
 
         Returns:
-            List of scraped listings
+            List of scraped listings compatible with the pipeline
         """
         listings = []
+        page = 1
 
-        try:
-            await self.page.goto(self.ADDIS_ABABA_URL, wait_until='networkidle')
-            await self.page.wait_for_timeout(2000)
+        while len(listings) < max_listings and page <= self.MAX_PAGES:
+            data = await self._fetch_page(page)
+            if not data:
+                break
 
-            # Get listing links
-            listing_links = []
-            link_elements = await self.page.locator('a[href*="/cars/"]').all()
+            adverts = (data.get('adverts_list') or {}).get('adverts') or []
+            if not adverts:
+                break
 
-            for elem in link_elements[:max_listings * 2]:  # Get more than needed in case of duplicates
-                href = await elem.get_attribute('href')
-                if href and '/cars/' in href:
-                    full_url = href if href.startswith('http') else self.BASE_URL + href
-                    if full_url not in listing_links:
-                        listing_links.append(full_url)
-                        if len(listing_links) >= max_listings:
-                            break
+            for advert in adverts:
+                # Only cars in the target region
+                if advert.get('category_slug') != 'cars':
+                    continue
+                if self.TARGET_REGION.lower() not in (advert.get('region_parent_name') or '').lower():
+                    continue
 
-            logger.info(f"Found {len(listing_links)} listing links")
+                guid = advert.get('guid', '')
+                temp_id = f"TEMP_JIJI_{guid}" if guid else f"TEMP_JIJI_{advert.get('id', page)}"
 
-            # Scrape each listing
-            for url in listing_links[:max_listings]:
-                listing = await self.scrape_listing_page(url)
+                image_urls = [img['url'] for img in advert.get('images', [])[:self.MAX_IMAGES]]
+                image_paths = []
+                for i, url in enumerate(image_urls):
+                    path = await self._download_image(url, temp_id, i)
+                    if path:
+                        image_paths.append(path)
+
+                listing = self._advert_to_listing(advert, temp_id, image_paths)
                 if listing:
                     listings.append(listing)
-                    logger.info(f"Scraped: {listing['make']} {listing['model']} - {listing['price_etb']} ETB")
+                    logger.info(
+                        f"Scraped: {listing['make']} {listing['model']} - "
+                        f"{listing['price_etb']} ETB ({len(image_paths)} imgs)"
+                    )
+                    if len(listings) >= max_listings:
+                        break
 
-        except Exception as e:
-            logger.error(f"Error scraping category: {e}")
+            page += 1
 
+        logger.info(f"Jiji API scrape complete: {len(listings)} listings")
         return listings
 
 
@@ -264,9 +288,8 @@ async def main():
     """Test the scraper."""
     scraper = JijiCarScraper()
     await scraper.start()
-
     try:
-        listings = await scraper.scrape_category(max_listings=10)
+        listings = await scraper.scrape_category(max_listings=5)
         logger.info(f"Scraped {len(listings)} listings")
         for listing in listings[:3]:
             logger.info(f"Listing: {listing['make']} {listing['model']} - {listing['price_etb']} ETB")
