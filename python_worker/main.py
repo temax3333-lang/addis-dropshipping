@@ -137,7 +137,8 @@ class DelalaOrchestrator:
         self.session_string = os.getenv('TG_SESSION_STRING')
 
         # Initialize Telegram client
-        from telethon import TelegramClient, StringSession
+        from telethon import TelegramClient
+        from telethon.sessions import StringSession
         if self.session_string:
             self.tg_client = TelegramClient(StringSession(self.session_string), self.tg_api_id, self.tg_api_hash)
         else:
