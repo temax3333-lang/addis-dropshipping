@@ -57,6 +57,26 @@ class VideoMaker:
          'Is this car right for you? Tell us 👇'),
         ('ጥሩ ዋጋ ነው ብለው ያምናሉ? ወይስ ተመጣጣኝ አይደለም? 👇',
          'Good deal or not? Vote in comments 👇'),
+        ('ለአዲስ አበባ ይህ መኪና ለምን ተስማሚቷል? ምክንያትዎን ጻፉ 👇',
+         'Why is this car perfect for Addis? Tell us 👇'),
+        ('ታዲያ ሌላ ተመሳሳይ መኪና ካለ ይልቅ ይህን ይምረጡ? ለምን? 👇',
+         'Would you pick this over a similar car? Why? 👇'),
+        ('ይህን መኪና ለመግዛት ምን ያህል ገንዘብ ያስፈልገዋል? ያስሉን 👇',
+         'How much would you pay for this car? 👇'),
+        ('እውነት ንገሩን: ባንክ ብድር ወይስ ካሽ? እውነተኛ አስተያየት ብቻ 👇',
+         'Honest answer: loan or cash? Real opinions only 👇'),
+        ('ይህ የሚታየው መኪና እውነት ላይ እንዴት ነው? ኮሜንት ላይ ይጻፉ 👇',
+         'How does this car look in real life? Comment 👇'),
+        ('ለልጅ ቤተሰብ ይሰማማል ወይስ ለወጣት? ያስሩን 👇',
+         'Family car or young driver pick? Tell us 👇'),
+        ('ይህን ዋጋ ለማየት ዝግጁ ነዎት? ወይስ ገና ለመረዳት ትችላላችሁ? 👇',
+         'Ready to see this price or still browsing? 👇'),
+        ('ምን አይነት ነው ብለው ያስባሉ? ትክክለኛውን መኪና በኮሜንት ይጻፉ 👇',
+         'What car do you think this is? Guess below 👇'),
+        ('ይህ መኪና ስንት ዓመት አለው? ምን ያህል ኪሎ ሄዷል? ጥያቄ ጻፉ 👇',
+         'How old is it? How many km? Ask away 👇'),
+        ('ታዲያ አንተ ስንት ብር ለማከፈል ዝግጁ ነህ? ኮሜንት ላይ ያስሩን 👇',
+         'How much would YOU pay? Comment your number 👇'),
     ]
 
     ETHIOPIC_FONT_PATHS = [
@@ -247,10 +267,9 @@ class VideoMaker:
         return img
 
     def get_comment_hook(self, listing_id: str) -> tuple:
-        """Pick a deterministic Amharic+English comment-bait hook per listing."""
-        import hashlib
-        idx = int(hashlib.md5(listing_id.encode()).hexdigest(), 16) % len(self.COMMENT_HOOKS)
-        return self.COMMENT_HOOKS[idx]
+        """Pick a random Amharic+English comment-bait hook per listing."""
+        import random
+        return random.choice(self.COMMENT_HOOKS)
 
     def _create_end_card(self, listing_id: str, make: str, model: str) -> Optional[str]:
         """Create a final text card with a comment-bait question (Amharic + English)."""
