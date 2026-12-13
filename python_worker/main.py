@@ -175,8 +175,7 @@ class DelalaOrchestrator:
             await self.tg_client.send_file(
                 'me',
                 video_path,
-                caption=caption,
-                parse_mode='text'
+                caption=caption
             )
 
             logger.info(f"Sent video for {listing['listing_id']} to Saved Messages")
