@@ -2,8 +2,9 @@ name: Delala Car Brokerage Pipeline
 
 on:
   schedule:
-    # Run every 6 hours (cron: 0 */6 * * *)
-    - cron: '0 */6 * * *'
+    # Addis Ababa peak posting windows (EAT = UTC+3)
+    - cron: '30 4,9 * * *'   # 7:30 AM & 12:30 PM EAT
+    - cron: '0 17 * * *'     # 8:00 PM EAT
   workflow_dispatch:  # Allow manual trigger
 
 jobs:

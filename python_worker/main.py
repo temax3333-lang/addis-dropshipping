@@ -388,7 +388,7 @@ class DelalaOrchestrator:
             video_url = self.storage.upload_video(video_path, storage_key)
 
             # Send to Telegram Saved Messages
-            await self.send_video_with_approval(video_path, listing)
+            listing['_video_sent'] = await self.send_video_with_approval(video_path, listing)
 
             # Send webhook to Make.com for TikTok posting (opt-in)
             if video_url and os.getenv('ENABLE_MAKE_WEBHOOK', 'false').lower() == 'true':
@@ -456,14 +456,30 @@ class DelalaOrchestrator:
         logger.info(f"After dedup: {len(new_listings)} new listings ({len(all_listings) - len(new_listings)} already processed)")
 
         processed = 0
+        sent_count = 0
         for listing, key in new_listings:
             try:
                 await self.process_listing(listing)
                 if key:
                     self.sheets_writer.mark_processed(key)
                 processed += 1
+                if listing.get('_video_sent'):
+                    sent_count += 1
             except Exception as e:
                 logger.error(f"Error processing listing: {e}")
+
+        # Personal reminder in Saved Messages when new videos are ready
+        if sent_count > 0 and self.tg_client:
+            try:
+                reminder = (
+                    f"🚗 *{sent_count} new car videos* are in Saved Messages!\n\n"
+                    f"⏰ TikTok peak window — review the videos above, "
+                    f"write your caption, and post your top picks to *TikTok*."
+                )
+                await self.tg_client.send_message('me', reminder, parse_mode='md')
+                logger.info(f"Sent reminder to Saved Messages ({sent_count} videos)")
+            except Exception as e:
+                logger.error(f"Error sending reminder: {e}")
 
         # Disconnect Telegram client
         if self.tg_client:
