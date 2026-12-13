@@ -375,8 +375,14 @@ class VideoMaker:
             main_x = (self.WIDTH - new_width) // 2
             main_y = (self.HEIGHT - new_height) // 2 - 50  # Slightly offset up
 
-            # Paste main image onto background (no text overlays)
+            # Paste main image onto background
             bg.paste(main_img, (main_x, main_y))
+
+            # Overlays: badge + price banner on every slide, title hook on first frame
+            bg = self._add_badge(bg)
+            bg = self._add_price_banner(bg, price_etb)
+            if title_text:
+                bg = self._add_title_hook(bg, title_text)
 
             # Save frame
             frame_path = os.path.join(self.temp_dir, f'frame_{index:04d}.jpg')
@@ -419,10 +425,24 @@ class VideoMaker:
             logger.error("No images provided")
             return None
 
-        # Create frames (clean slides, no text — captions added at post time)
+        # Title hook on first frame: "2022 Toyota Vitz — 1,500,000 ETB | አዲስ አበባ"
+        price_etb = price_etb or 0
+        year = year or 0
+        car_name = f"{year} {make} {model}".strip() if year else f"{make} {model}".strip()
+        price_m = price_etb / 1_000_000
+        if price_m >= 1:
+            price_str = f"{price_m:.2f}M ETB"
+        else:
+            price_str = f"{price_etb:,} ETB"
+        title_text = f"{car_name} — {price_str} | አዲስ አበባ" if car_name else price_str
+
+        # Create frames
         frame_paths = []
         for i, img_path in enumerate(image_paths[:5]):  # Max 5 images
-            frame_path = self._create_slide(img_path, price_etb, listing_id, i)
+            frame_path = self._create_slide(
+                img_path, price_etb, listing_id, i,
+                title_text=title_text if i == 0 else None
+            )
             if frame_path:
                 frame_paths.append(frame_path)
 
