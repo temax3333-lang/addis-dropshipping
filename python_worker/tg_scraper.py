@@ -50,15 +50,17 @@ class TelegramCarScraper:
         self.channels = [ch.strip() for ch in self.channels if ch.strip()]
 
         if self.session_string:
+            logger.info("Using session string for authentication")
             self.client = TelegramClient(StringSession(self.session_string), self.api_id, self.api_hash)
         else:
+            logger.warning("No session string found, using phone authentication")
             self.client = TelegramClient('tg_session', self.api_id, self.api_hash)
 
     async def connect(self) -> None:
         """Connect to Telegram."""
         await self.client.connect()
         if not await self.client.is_user_authorized():
-            logger.warning("Telegram client not authorized. Please provide TG_SESSION_STRING.")
+            logger.error("Telegram client not authorized after connection")
 
     async def disconnect(self) -> None:
         """Disconnect from Telegram."""
