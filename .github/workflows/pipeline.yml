@@ -68,6 +68,7 @@ jobs:
           NEON_STORAGE_ACCESS_KEY=${{ secrets.NEON_STORAGE_ACCESS_KEY }}
           NEON_STORAGE_SECRET_KEY=${{ secrets.NEON_STORAGE_SECRET_KEY }}
           NEON_STORAGE_BUCKET=${{ secrets.NEON_STORAGE_BUCKET }}
+          AWS_REGION=${{ secrets.AWS_REGION }}
           EOF
           echo "DEBUG: TG_SESSION_STRING length: ${#TG_SESSION_STRING}"
 
