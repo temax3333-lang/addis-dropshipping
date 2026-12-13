@@ -134,6 +134,14 @@ class DelalaOrchestrator:
         self.tg_api_hash = os.getenv('TG_API_HASH')
         self.tg_bot_token = os.getenv('TG_BOT_TOKEN')
         self.tg_owner_id = int(os.getenv('TG_OWNER_ID', '0'))
+        self.session_string = os.getenv('TG_SESSION_STRING')
+
+        # Initialize Telegram client
+        from telethon import TelegramClient, StringSession
+        if self.session_string:
+            self.tg_client = TelegramClient(StringSession(self.session_string), self.tg_api_id, self.tg_api_hash)
+        else:
+            self.tg_client = None
 
         self.id_generator = ListingIdGenerator(
             start=int(os.getenv('LISTING_ID_START', '1'))
@@ -225,6 +233,10 @@ class DelalaOrchestrator:
         """Run the complete pipeline."""
         logger.info("Starting Delala pipeline (simplified)")
 
+        # Connect Telegram client for sending videos
+        if self.tg_client:
+            await self.tg_client.connect()
+
         all_listings = []
 
         if os.getenv('TG_CHANNELS_TO_SCRAPE'):
@@ -257,6 +269,10 @@ class DelalaOrchestrator:
                 processed += 1
             except Exception as e:
                 logger.error(f"Error processing listing: {e}")
+
+        # Disconnect Telegram client
+        if self.tg_client:
+            await self.tg_client.disconnect()
 
         logger.info(f"Pipeline complete. Processed {processed}/{len(all_listings)} listings")
 
