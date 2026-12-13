@@ -132,8 +132,8 @@ class DelalaOrchestrator:
         """Initialize the orchestrator."""
         self.tg_api_id = int(os.getenv('TG_API_ID'))
         self.tg_api_hash = os.getenv('TG_API_HASH')
-        self.tg_phone = os.getenv('TG_PHONE')
-        self.tg_my_user_id = int(os.getenv('TG_MY_USER_ID', '0'))
+        self.tg_bot_token = os.getenv('TG_BOT_TOKEN')
+        self.tg_owner_id = int(os.getenv('TG_OWNER_ID', '0'))
 
         self.id_generator = ListingIdGenerator(
             start=int(os.getenv('LISTING_ID_START', '1'))
@@ -141,24 +141,11 @@ class DelalaOrchestrator:
 
         self.video_maker = VideoMaker()
         self.sheets_writer = GoogleSheetsWriter()
-        self.tg_client = None
-
-    async def init_telegram(self):
-        """Initialize Telegram client for sending videos."""
-        self.tg_client = TelegramClient('sender_session', self.tg_api_id, self.tg_api_hash)
-        await self.tg_client.connect()
-        if not await self.tg_client.is_user_authorized():
-            logger.warning("Telegram client not authorized. Videos won't be sent.")
-
-    async def close_telegram(self):
-        """Close Telegram client."""
-        if self.tg_client:
-            await self.tg_client.disconnect()
 
     async def send_video_with_approval(self, video_path: str, listing: Dict) -> bool:
-        """Send video to Telegram with inline approval buttons."""
-        if not self.tg_client or not await self.tg_client.is_user_authorized():
-            logger.warning("Telegram client not available. Video not sent.")
+        """Send video to Telegram with inline approval buttons using Bot API."""
+        if not self.tg_bot_token:
+            logger.warning("Telegram bot token not configured. Video not sent.")
             return False
 
         try:
@@ -167,28 +154,40 @@ class DelalaOrchestrator:
             hashtags = self.video_maker.generate_hashtags(make, model)
 
             caption = (
-                f"🚗 **New Car Listing**\n\n"
-                f"**ID:** {listing['listing_id']}\n"
-                f"**Car:** {make} {model} ({listing.get('year', 2020)})\n"
-                f"**Price:** {listing.get('price_etb', 0):,} ETB\n"
-                f"**Location:** {listing.get('location', 'Addis Ababa')}\n\n"
+                f"🚗 New Car Listing\n\n"
+                f"ID: {listing['listing_id']}\n"
+                f"Car: {make} {model} ({listing.get('year', 2020)})\n"
+                f"Price: {listing.get('price_etb', 0):,} ETB\n"
+                f"Location: {listing.get('location', 'Addis Ababa')}\n\n"
                 f"{hashtags}"
             )
 
-            from telethon.tl.types import KeyboardButtonInline, KeyboardButtonRow
+            # Prepare inline keyboard
+            reply_markup = {
+                "inline_keyboard": [
+                    [
+                        {"text": "✅ Approve", "callback_data": f"approve_{listing['listing_id']}"},
+                        {"text": "❌ Discard", "callback_data": f"discard_{listing['listing_id']}"}
+                    ]
+                ]
+            }
 
-            await self.tg_client.send_file(
-                entity='me',
-                file=video_path,
-                caption=caption,
-                buttons=[
-                    KeyboardButtonRow(
-                        KeyboardButtonInline("✅ Approve", data=f"approve_{listing['listing_id']}"),
-                        KeyboardButtonInline("❌ Discard", data=f"discard_{listing['listing_id']}")
-                    )
-                ],
-                parse_mode='markdown'
-            )
+            # Send video via Bot API
+            url = f"https://api.telegram.org/bot{self.tg_bot_token}/sendVideo"
+            chat_id = self.tg_owner_id if self.tg_owner_id else os.getenv('TG_MY_USER_ID')
+
+            with open(video_path, 'rb') as video_file:
+                files = {'video': video_file}
+                data = {
+                    'chat_id': chat_id,
+                    'caption': caption,
+                    'reply_markup': json.dumps(reply_markup)
+                }
+
+                async with httpx.AsyncClient() as client:
+                    response = await client.post(url, files=files, data=data)
+                    response.raise_for_status()
+
             logger.info(f"Sent video for {listing['listing_id']} with approval buttons")
             return True
 
@@ -241,7 +240,6 @@ class DelalaOrchestrator:
     async def run(self, telegram_limit: int = 30, jiji_limit: int = 30):
         """Run the complete pipeline."""
         logger.info("Starting Delala pipeline (simplified)")
-        await self.init_telegram()
 
         all_listings = []
 
@@ -277,7 +275,6 @@ class DelalaOrchestrator:
                 logger.error(f"Error processing listing: {e}")
 
         logger.info(f"Pipeline complete. Processed {processed}/{len(all_listings)} listings")
-        await self.close_telegram()
 
 
 async def main():

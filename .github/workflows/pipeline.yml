@@ -45,7 +45,8 @@ jobs:
           cat > .env << EOF
           TG_API_ID=${{ secrets.TG_API_ID }}
           TG_API_HASH=${{ secrets.TG_API_HASH }}
-          TG_PHONE=${{ secrets.TG_PHONE }}
+          TG_BOT_TOKEN=${{ secrets.TG_BOT_TOKEN }}
+          TG_OWNER_ID=${{ secrets.TG_OWNER_ID }}
           TG_MY_USER_ID=${{ secrets.TG_MY_USER_ID }}
           GOOGLE_SHEET_ID=${{ secrets.GOOGLE_SHEET_ID }}
           GOOGLE_SERVICE_ACCOUNT_BASE64=${{ secrets.GOOGLE_SERVICE_ACCOUNT_BASE64 }}
