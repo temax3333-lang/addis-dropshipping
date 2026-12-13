@@ -51,7 +51,15 @@ class NeonStorage:
             return None
 
         try:
-            self.s3_client.upload_file(video_path, self.bucket_name, key)
+            self.s3_client.upload_file(
+                video_path,
+                self.bucket_name,
+                key,
+                ExtraArgs={
+                    'ContentType': 'video/mp4',
+                    'ContentDisposition': f'inline; filename="{key}"'
+                }
+            )
             # Construct public URL for Neon Storage (path-style access)
             # Format: {endpoint_url}/{bucket_name}/{key}
             public_url = f"{self.endpoint_url}/{self.bucket_name}/{key}"
