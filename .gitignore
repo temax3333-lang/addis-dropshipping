@@ -46,3 +46,4 @@ Thumbs.db
 # Render
 render-blueprint.yaml
 .neon
+service_account.json

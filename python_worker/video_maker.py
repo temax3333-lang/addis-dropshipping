@@ -271,7 +271,7 @@ class VideoMaker:
         import random
         return random.choice(self.COMMENT_HOOKS)
 
-    def _create_end_card(self, listing_id: str, make: str, model: str) -> Optional[str]:
+    def _create_end_card(self, listing_id: str, make: str, model: str, comment_hook: Optional[tuple] = None) -> Optional[str]:
         """Create a final text card with a comment-bait question (Amharic + English)."""
         try:
             img = Image.new('RGB', (self.WIDTH, self.HEIGHT), (15, 15, 25))
@@ -291,8 +291,8 @@ class VideoMaker:
             tx = (self.WIDTH - (bbox[2] - bbox[0])) // 2
             draw.text((tx, 640), summary, font=summary_font, fill=(255, 255, 255))
 
-            # Comment-bait question (Amharic) - rotate hooks per listing
-            amharic_q, english_q = self.get_comment_hook(listing_id)
+            # Comment-bait question (Amharic) - provided hook or random fallback
+            amharic_q, english_q = comment_hook or self.get_comment_hook(listing_id)
             q_font = self._get_font(56, ethiopic=True)
             question = amharic_q
             # Word-wrap Amharic question
@@ -403,7 +403,8 @@ class VideoMaker:
         output_path: str,
         make: str = '',
         model: str = '',
-        year: int = 0
+        year: int = 0,
+        comment_hook: Optional[tuple] = None
     ) -> Optional[str]:
         """
         Create a slideshow video from images.
@@ -416,6 +417,7 @@ class VideoMaker:
             make: Car make (e.g., Toyota)
             model: Car model (e.g., Vitz)
             year: Model year
+            comment_hook: Optional (amharic, english) hook tuple for end card
 
         Returns:
             Path to the created video or None if failed
@@ -446,7 +448,7 @@ class VideoMaker:
                 frame_paths.append(frame_path)
 
         # Append end card with comment-bait question
-        end_card = self._create_end_card(listing_id, make, model)
+        end_card = self._create_end_card(listing_id, make, model, comment_hook=comment_hook)
         if end_card:
             frame_paths.append(end_card)
 
