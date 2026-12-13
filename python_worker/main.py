@@ -25,6 +25,7 @@ from googleapiclient.discovery import build
 from tg_scraper import TelegramCarScraper
 from jiji_scraper import JijiCarScraper
 from video_maker import VideoMaker
+from storage import NeonStorage
 
 load_dotenv()
 
@@ -150,6 +151,7 @@ class DelalaOrchestrator:
 
         self.video_maker = VideoMaker()
         self.sheets_writer = GoogleSheetsWriter()
+        self.storage = NeonStorage()
 
     async def send_video_with_approval(self, video_path: str, listing: Dict) -> bool:
         """Send video to Telegram with inline approval buttons using personal account."""
@@ -183,6 +185,50 @@ class DelalaOrchestrator:
 
         except Exception as e:
             logger.error(f"Error sending video: {e}")
+            return False
+
+    def send_to_make_webhook(self, listing: Dict, video_url: str) -> bool:
+        """Send listing data and video URL to Make.com webhook for TikTok posting."""
+        webhook_url = os.getenv('MAKE_WEBHOOK_URL')
+        if not webhook_url:
+            logger.warning("Make.com webhook URL not configured. Skipping webhook.")
+            return False
+
+        try:
+            make = listing.get('make', 'Car')
+            model = listing.get('model', '')
+            hashtags = self.video_maker.generate_hashtags(make, model)
+
+            # TikTok-style caption
+            caption = (
+                f"🚗 {make} {model} ({listing.get('year', 2020)})\n"
+                f"💰 {listing.get('price_etb', 0):,} ETB\n"
+                f"📍 {listing.get('location', 'Addis Ababa')}\n"
+                f"📩 DM for details\n\n"
+                f"{hashtags}"
+            )
+
+            payload = {
+                'listing_id': listing['listing_id'],
+                'make': make,
+                'model': model,
+                'year': listing.get('year', 2020),
+                'price_etb': listing.get('price_etb', 0),
+                'location': listing.get('location', 'Addis Ababa'),
+                'video_url': video_url,
+                'caption': caption,
+                'hashtags': hashtags,
+                'source': listing.get('source', 'telegram')
+            }
+
+            response = httpx.post(webhook_url, json=payload, timeout=30)
+            response.raise_for_status()
+
+            logger.info(f"Sent webhook to Make.com for {listing['listing_id']}")
+            return True
+
+        except Exception as e:
+            logger.error(f"Error sending webhook to Make.com: {e}")
             return False
 
     async def process_listing(self, listing: Dict) -> Optional[Dict]:
@@ -221,7 +267,17 @@ class DelalaOrchestrator:
         video_result = self.video_maker.create_video(image_paths, price_etb, listing_id, video_path)
 
         if video_result:
+            # Upload to Neon Object Storage
+            storage_key = f"{safe_id}.mp4"
+            video_url = self.storage.upload_video(video_path, storage_key)
+
+            # Send to Telegram Saved Messages
             await self.send_video_with_approval(video_path, listing)
+
+            # Send webhook to Make.com for TikTok posting
+            if video_url:
+                self.send_to_make_webhook(listing, video_url)
+
             try:
                 os.remove(video_path)
             except:
