@@ -262,12 +262,13 @@ class DelalaOrchestrator:
             hashtags = self.video_maker.generate_hashtags(make, model)
 
             # TikTok-style caption with comment-bait (Ethiopian algorithm tactic)
+            amharic_hook, _ = self.video_maker.get_comment_hook(listing['listing_id'])
             caption = (
                 f"🚗 {make} {model} ({listing.get('year') or 2020})\n"
                 f"💰 {(listing.get('price_etb') or 0):,} ETB\n"
                 f"📍 {listing.get('location', 'Addis Ababa')}\n"
                 f"📩 DM for details\n\n"
-                f"ይህ ዋጋ ተመጣጣኝ ነው ወይስ ተወዷል? ሀሳባችሁን ጻፉ 👇\n\n"
+                f"{amharic_hook}\n\n"
                 f"{hashtags}"
             )
 

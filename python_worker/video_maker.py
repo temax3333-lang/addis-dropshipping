@@ -45,7 +45,22 @@ class VideoMaker:
         self.temp_dir = '/tmp/video_frames'
         os.makedirs(self.temp_dir, exist_ok=True)
 
+    # Amharic comment-bait hooks rotated across videos (Ethiopian TikTok tactic)
+    COMMENT_HOOKS = [
+        ('ይህ ዋጋ ተመጣጣኝ ነው ወይስ ተወዷል? ሀሳባችሁን ጻፉ 👇',
+         'Fair price or overpriced? Comment below 👇'),
+        ('በዚህ ብር ቪትዝ (Vitz) ይሻላል ወይስ ኤሌክትሪክ መኪና? ጻፉ አስተያየትዎን 👇',
+         'Vitz or EV at this price? Share your take 👇'),
+        ('ስንት ኪሎሜትር ነው? ባንክ ብድር አለው? ጥያቄዎችን በኮመንት ይጻፉ 👇',
+         'How many km? Bank loan available? Ask below 👇'),
+        ('ይህ መኪና ለእርስዎ ይሰማማል ወይስ አይደለም? ሀሳብ ይስጡ 👇',
+         'Is this car right for you? Tell us 👇'),
+        ('ጥሩ ዋጋ ነው ብለው ያምናሉ? ወይስ ተመጣጣኝ አይደለም? 👇',
+         'Good deal or not? Vote in comments 👇'),
+    ]
+
     ETHIOPIC_FONT_PATHS = [
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'fonts', 'NotoSansEthiopic-Regular.ttf'),
         '/usr/share/fonts/truetype/noto/NotoSansEthiopic-Bold.ttf',
         '/usr/share/fonts/truetype/noto/NotoSansEthiopic-Regular.ttf',
         '/usr/share/fonts/opentype/noto/NotoSansEthiopic-Bold.otf',
@@ -231,6 +246,12 @@ class VideoMaker:
 
         return img
 
+    def get_comment_hook(self, listing_id: str) -> tuple:
+        """Pick a deterministic Amharic+English comment-bait hook per listing."""
+        import hashlib
+        idx = int(hashlib.md5(listing_id.encode()).hexdigest(), 16) % len(self.COMMENT_HOOKS)
+        return self.COMMENT_HOOKS[idx]
+
     def _create_end_card(self, listing_id: str, make: str, model: str) -> Optional[str]:
         """Create a final text card with a comment-bait question (Amharic + English)."""
         try:
@@ -251,9 +272,10 @@ class VideoMaker:
             tx = (self.WIDTH - (bbox[2] - bbox[0])) // 2
             draw.text((tx, 640), summary, font=summary_font, fill=(255, 255, 255))
 
-            # Comment-bait question (Amharic)
+            # Comment-bait question (Amharic) - rotate hooks per listing
+            amharic_q, english_q = self.get_comment_hook(listing_id)
             q_font = self._get_font(56, ethiopic=True)
-            question = 'ይህ ዋጋ ተመጣጣኝ ነው ወይስ ተወዷል? ሀሳባችሁን ጻፉ 👇'
+            question = amharic_q
             # Word-wrap Amharic question
             words = question.split()
             lines = []
@@ -278,7 +300,7 @@ class VideoMaker:
 
             # English subtext
             en_font = self._get_font(40)
-            en_text = 'Fair price or overpriced? Comment below 👇'
+            en_text = english_q
             bbox = draw.textbbox((0, 0), en_text, font=en_font)
             tx = (self.WIDTH - (bbox[2] - bbox[0])) // 2
             draw.text((tx, y + 60), en_text, font=en_font, fill=(180, 180, 180))
