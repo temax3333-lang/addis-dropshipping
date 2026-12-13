@@ -225,6 +225,7 @@ class DelalaOrchestrator:
             make = listing.get('make', 'Car')
             model = listing.get('model', '')
             hashtags = self.video_maker.generate_hashtags(make, model)
+            hook = listing.get('comment_hook', ('', ''))[0]
 
             caption = (
                 f"🚗 New Car Listing\n\n"
@@ -232,6 +233,7 @@ class DelalaOrchestrator:
                 f"Car: {make} {model} ({listing.get('year') or 2020})\n"
                 f"Price: {(listing.get('price_etb') or 0):,} ETB\n"
                 f"Location: {listing.get('location', 'Addis Ababa')}\n\n"
+                f"{hook}\n\n"
                 f"{hashtags}"
             )
 
@@ -388,8 +390,8 @@ class DelalaOrchestrator:
             # Send to Telegram Saved Messages
             await self.send_video_with_approval(video_path, listing)
 
-            # Send webhook to Make.com for TikTok posting
-            if video_url:
+            # Send webhook to Make.com for TikTok posting (opt-in)
+            if video_url and os.getenv('ENABLE_MAKE_WEBHOOK', 'false').lower() == 'true':
                 self.send_to_make_webhook(listing, video_url)
 
             try:
