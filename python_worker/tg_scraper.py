@@ -23,15 +23,22 @@ logger = logging.getLogger(__name__)
 class TelegramCarScraper:
     """Scrapes car listings from Telegram channels."""
 
-    # Common Amharic and English car-related keywords
+    # Strong car-specific keywords — at least one must match.
+    # Generic commerce words (price, phone, battery...) are excluded so
+    # phone/camera/electronics ads don't pass the filter.
     CAR_KEYWORDS = [
-        'car', 'መኪና', 'ሀገር', 'ተሽከርካሪ', 'toyota', 'ቶዮታ', 'byd', 'ቢይዲ',
+        'car', 'cars', 'መኪና', 'toyota', 'ቶዮታ', 'byd', 'ቢይዲ',
         'vw', 'volkswagen', 'ቮልክስዋገን', 'vitz', 'ቪትዝ', 'yaris', 'ያሪስ',
         'corolla', 'ኮሮላ', 'camry', 'ካምሪ', 'land cruiser', 'landcruiser',
         'prado', 'ፕራዶ', 'hilux', 'ሂሉክስ', 'hiace', 'ሃይስ', 'seagull',
-        'bZ4X', 'bz4x', 'id.4', 'id4', 'ev', 'electric', 'ኤሌክትሪክ',
-        'ለመሸጥ', 'for sale', 'ዋጋ', 'price', 'ብር', 'birr', 'etb',
-        'ስልክ', 'phone', 'ባትሪ', 'battery', 'ሞተር', 'motor', 'ኪሎሜትር', 'km'
+        'bz4x', 'id.4', 'ኤሌክትሪክ መኪና', 'electric car',
+        'ኪራይ', 'ሽሪክ', 'ዳሽቦርድ', 'steering', 'gear', 'ግሪ',
+        'odometer', 'ኦዶሜትር', 'ብርሃን ወደፊት', 'headlight',
+        'mechanic', 'መካኒክ', 'garage', 'ጋራጅ', 'plated', 'plate no',
+        'ሞዴል', 'model year', 'second hand', 'used car', 'new car',
+        'automatic transmission', 'manual transmission', 'benz', 'ቤንዝ',
+        'bmw', 'ሜርሴድስ', 'mercedes', 'honda', 'ሆንዳ', 'nissan', 'ኒሳን',
+        'መልካም ሁኔታ', 'second hand car', 'የተጠቀመ', 'brand new car',
     ]
 
     # Phone number patterns (Ethiopia: +251, 0911, 0922, etc.)
@@ -67,10 +74,17 @@ class TelegramCarScraper:
         await self.client.disconnect()
 
     def _is_car_listing(self, text: str) -> bool:
-        """Check if message is likely a car listing."""
+        """Check if message is likely a car listing — needs a car-specific keyword."""
         text_lower = text.lower()
-        keyword_count = sum(1 for kw in self.CAR_KEYWORDS if kw.lower() in text_lower)
-        return keyword_count >= 2
+        for kw in self.CAR_KEYWORDS:
+            kw_lower = kw.lower()
+            # Word-boundary match for latin keywords; substring for Amharic
+            if all(ord(c) < 128 for c in kw_lower):
+                if re.search(r'\b' + re.escape(kw_lower) + r'\b', text_lower):
+                    return True
+            elif kw_lower in text_lower:
+                return True
+        return False
 
     def _extract_phone(self, text: str) -> Optional[str]:
         """Extract phone number from text."""
@@ -190,6 +204,16 @@ class TelegramCarScraper:
             for message in messages.messages:
                 if not message.message:
                     continue
+
+                # Skip video posts — we only want photo listings
+                if isinstance(message.media, types.MessageMediaDocument):
+                    doc = message.media.document
+                    mime = getattr(doc, 'mime_type', '') or ''
+                    if mime.startswith('video') or any(
+                        getattr(attr, 'class_name', '') == 'DocumentAttributeVideo'
+                        for attr in getattr(doc, 'attributes', [])
+                    ):
+                        continue
 
                 text = message.message
 
