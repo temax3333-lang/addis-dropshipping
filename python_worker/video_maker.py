@@ -378,11 +378,10 @@ class VideoMaker:
             # Paste main image onto background
             bg.paste(main_img, (main_x, main_y))
 
-            # Overlays: badge + price banner on every slide, title hook on first frame
+            # Overlays: badge + price banner + listing ID on every slide
             bg = self._add_badge(bg)
             bg = self._add_price_banner(bg, price_etb)
-            if title_text:
-                bg = self._add_title_hook(bg, title_text)
+            bg = self._add_listing_id(bg, listing_id)
 
             # Save frame
             frame_path = os.path.join(self.temp_dir, f'frame_{index:04d}.jpg')
