@@ -223,7 +223,9 @@ class DelalaOrchestrator:
             logger.warning(f"No images for {listing_id}, skipping video")
             return listing
 
-        video_path = f'/tmp/videos/{listing_id}.mp4'
+        # Use filename without special characters for Telegram
+        safe_id = listing_id.replace('#', 'AD')
+        video_path = f'/tmp/videos/{safe_id}.mp4'
         os.makedirs('/tmp/videos', exist_ok=True)
 
         video_result = self.video_maker.create_video(image_paths, price_etb, listing_id, video_path)
