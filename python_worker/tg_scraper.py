@@ -10,6 +10,7 @@ import logging
 from typing import List, Dict, Optional, AsyncGenerator
 from datetime import datetime
 from telethon import TelegramClient, types
+from telethon.sessions import StringSession
 from telethon.tl.functions.messages import GetHistoryRequest
 from dotenv import load_dotenv
 
@@ -44,19 +45,20 @@ class TelegramCarScraper:
         """Initialize the Telegram client."""
         self.api_id = int(os.getenv('TG_API_ID'))
         self.api_hash = os.getenv('TG_API_HASH')
-        self.phone = os.getenv('TG_PHONE')
+        self.session_string = os.getenv('TG_SESSION_STRING')
         self.channels = os.getenv('TG_CHANNELS_TO_SCRAPE', '').split(',')
         self.channels = [ch.strip() for ch in self.channels if ch.strip()]
 
-        self.client = TelegramClient('tg_session', self.api_id, self.api_hash)
+        if self.session_string:
+            self.client = TelegramClient(StringSession(self.session_string), self.api_id, self.api_hash)
+        else:
+            self.client = TelegramClient('tg_session', self.api_id, self.api_hash)
 
     async def connect(self) -> None:
         """Connect to Telegram."""
         await self.client.connect()
         if not await self.client.is_user_authorized():
-            await self.client.send_code_request(self.phone)
-            logger.info(f"Code sent to {self.phone}. Please enter it manually if needed.")
-            # In automated environment, code should be pre-authorized or use session file
+            logger.warning("Telegram client not authorized. Please provide TG_SESSION_STRING.")
 
     async def disconnect(self) -> None:
         """Disconnect from Telegram."""
