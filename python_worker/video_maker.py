@@ -425,24 +425,10 @@ class VideoMaker:
             logger.error("No images provided")
             return None
 
-        # Title hook on first frame: "2022 Toyota Vitz — 1,500,000 ETB | አዲስ አበባ"
-        price_etb = price_etb or 0
-        year = year or 0
-        car_name = f"{year} {make} {model}".strip() if year else f"{make} {model}".strip()
-        price_m = price_etb / 1_000_000
-        if price_m >= 1:
-            price_str = f"{price_m:.2f}M ETB"
-        else:
-            price_str = f"{price_etb:,} ETB"
-        title_text = f"{car_name} — {price_str} | አዲስ አበባ" if car_name else price_str
-
-        # Create frames
+        # Create frames — badge + price banner only, no title hook
         frame_paths = []
         for i, img_path in enumerate(image_paths[:5]):  # Max 5 images
-            frame_path = self._create_slide(
-                img_path, price_etb, listing_id, i,
-                title_text=title_text if i == 0 else None
-            )
+            frame_path = self._create_slide(img_path, price_etb, listing_id, i)
             if frame_path:
                 frame_paths.append(frame_path)
 
