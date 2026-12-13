@@ -28,7 +28,7 @@ class VideoMaker:
     HEIGHT = int(os.getenv('VIDEO_HEIGHT', '1920'))
 
     # Configuration
-    SLIDE_DURATION = int(os.getenv('VIDEO_SLIDE_DURATION', '3'))
+    SLIDE_DURATION = int(os.getenv('VIDEO_SLIDE_DURATION', '2'))
     BADGE_TEXT = os.getenv('VIDEO_BADGE_TEXT', 'VERIFIED DEAL • ADDIS ABABA')
     FFMPEG_PRESET = os.getenv('FFMPEG_PRESET', 'medium')
     FFMPEG_CRF = int(os.getenv('FFMPEG_CRF', '23'))
@@ -45,10 +45,20 @@ class VideoMaker:
         self.temp_dir = '/tmp/video_frames'
         os.makedirs(self.temp_dir, exist_ok=True)
 
-    def _get_font(self, size: int) -> ImageFont.FreeTypeFont:
-        """Get a font with specified size."""
+    ETHIOPIC_FONT_PATHS = [
+        '/usr/share/fonts/truetype/noto/NotoSansEthiopic-Bold.ttf',
+        '/usr/share/fonts/truetype/noto/NotoSansEthiopic-Regular.ttf',
+        '/usr/share/fonts/opentype/noto/NotoSansEthiopic-Bold.otf',
+        '/usr/share/fonts/truetype/abyssinica/AbyssinicaSIL-Regular.ttf',
+    ]
+
+    def _get_font(self, size: int, ethiopic: bool = False) -> ImageFont.FreeTypeFont:
+        """Get a font with specified size. Set ethiopic=True for Amharic text."""
         try:
-            # Try to use a system font that supports Unicode
+            if ethiopic:
+                for path in self.ETHIOPIC_FONT_PATHS:
+                    if os.path.exists(path):
+                        return ImageFont.truetype(path, size)
             font_paths = [
                 '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
                 '/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf',
@@ -62,6 +72,10 @@ class VideoMaker:
             pass
         # Fallback to default
         return ImageFont.load_default()
+
+    def _needs_ethiopic(self, text: str) -> bool:
+        """Check if text contains Ethiopic (Amharic) characters."""
+        return any('\u1200' <= c <= '\u137f' for c in text)
 
     def _create_blurred_background(self, image_path: str) -> Image.Image:
         """Create a blurred version of the image for background."""
@@ -177,7 +191,120 @@ class VideoMaker:
 
         return img
 
-    def _create_slide(self, image_path: str, price_etb: int, listing_id: str, index: int) -> str:
+    def _add_title_hook(self, img: Image.Image, title_text: str) -> Image.Image:
+        """Add bold title text (car name + price) on the first frame."""
+        draw = ImageDraw.Draw(img)
+        font = self._get_font(64, ethiopic=self._needs_ethiopic(title_text))
+
+        # Draw semi-transparent band behind title
+        band_height = 160
+        band_y = 120
+        draw.rectangle(
+            [(20, band_y), (self.WIDTH - 20, band_y + band_height)],
+            fill=(0, 0, 0, 200)
+        )
+
+        # Word-wrap title into up to 2 lines
+        words = title_text.split()
+        lines = []
+        current = ''
+        for word in words:
+            candidate = f"{current} {word}".strip()
+            bbox = draw.textbbox((0, 0), candidate, font=font)
+            if bbox[2] - bbox[0] > self.WIDTH - 80 and current:
+                lines.append(current)
+                current = word
+            else:
+                current = candidate
+        if current:
+            lines.append(current)
+        lines = lines[:2]
+
+        total_h = len(lines) * 75
+        start_y = band_y + (band_height - total_h) // 2
+        for i, line in enumerate(lines):
+            bbox = draw.textbbox((0, 0), line, font=font)
+            tw = bbox[2] - bbox[0]
+            tx = (self.WIDTH - tw) // 2
+            ty = start_y + i * 75
+            draw.text((tx, ty), line, font=font, fill=(255, 255, 0))  # Yellow for visibility
+
+        return img
+
+    def _create_end_card(self, listing_id: str, make: str, model: str) -> Optional[str]:
+        """Create a final text card with a comment-bait question (Amharic + English)."""
+        try:
+            img = Image.new('RGB', (self.WIDTH, self.HEIGHT), (15, 15, 25))
+            draw = ImageDraw.Draw(img)
+
+            # Brand line
+            brand_font = self._get_font(72)
+            brand_text = 'Sheger Mekina'
+            bbox = draw.textbbox((0, 0), brand_text, font=brand_font)
+            tx = (self.WIDTH - (bbox[2] - bbox[0])) // 2
+            draw.text((tx, 500), brand_text, font=brand_font, fill=(0, 229, 255))
+
+            # Car summary
+            summary_font = self._get_font(52)
+            summary = f'{make} {model}'
+            bbox = draw.textbbox((0, 0), summary, font=summary_font)
+            tx = (self.WIDTH - (bbox[2] - bbox[0])) // 2
+            draw.text((tx, 640), summary, font=summary_font, fill=(255, 255, 255))
+
+            # Comment-bait question (Amharic)
+            q_font = self._get_font(56, ethiopic=True)
+            question = 'ይህ ዋጋ ተመጣጣኝ ነው ወይስ ተወዷል? ሀሳባችሁን ጻፉ 👇'
+            # Word-wrap Amharic question
+            words = question.split()
+            lines = []
+            current = ''
+            for word in words:
+                candidate = f"{current} {word}".strip()
+                bbox = draw.textbbox((0, 0), candidate, font=q_font)
+                if bbox[2] - bbox[0] > self.WIDTH - 120 and current:
+                    lines.append(current)
+                    current = word
+                else:
+                    current = candidate
+            if current:
+                lines.append(current)
+
+            y = 850
+            for line in lines[:4]:
+                bbox = draw.textbbox((0, 0), line, font=q_font)
+                tx = (self.WIDTH - (bbox[2] - bbox[0])) // 2
+                draw.text((tx, y), line, font=q_font, fill=(255, 255, 255))
+                y += 80
+
+            # English subtext
+            en_font = self._get_font(40)
+            en_text = 'Fair price or overpriced? Comment below 👇'
+            bbox = draw.textbbox((0, 0), en_text, font=en_font)
+            tx = (self.WIDTH - (bbox[2] - bbox[0])) // 2
+            draw.text((tx, y + 60), en_text, font=en_font, fill=(180, 180, 180))
+
+            # Listing ID
+            id_font = self._get_font(36)
+            id_bbox = draw.textbbox((0, 0), listing_id, font=id_font)
+            tx = (self.WIDTH - (id_bbox[2] - id_bbox[0])) // 2
+            draw.text((tx, 1600), listing_id, font=id_font, fill=(255, 255, 255))
+
+            frame_path = os.path.join(self.temp_dir, 'frame_end.jpg')
+            img.save(frame_path, quality=95)
+            return frame_path
+
+        except Exception as e:
+            logger.error(f"Error creating end card: {e}")
+            return None
+
+    def _create_slide(
+        self,
+        image_path: str,
+        price_etb: int,
+        listing_id: str,
+        index: int,
+        title_text: Optional[str] = None
+    ) -> str:
         """Create a single slide frame."""
         try:
             # Create blurred background
@@ -214,6 +341,8 @@ class VideoMaker:
             bg = self._add_badge(bg)
             bg = self._add_price_banner(bg, price_etb)
             bg = self._add_listing_id(bg, listing_id)
+            if title_text:
+                bg = self._add_title_hook(bg, title_text)
 
             # Save frame
             frame_path = os.path.join(self.temp_dir, f'frame_{index:04d}.jpg')
@@ -230,7 +359,10 @@ class VideoMaker:
         image_paths: List[str],
         price_etb: int,
         listing_id: str,
-        output_path: str
+        output_path: str,
+        make: str = '',
+        model: str = '',
+        year: int = 0
     ) -> Optional[str]:
         """
         Create a slideshow video from images.
@@ -240,6 +372,9 @@ class VideoMaker:
             price_etb: Price in ETB
             listing_id: Listing ID (e.g., #AD0001)
             output_path: Path to save the output video
+            make: Car make (e.g., Toyota)
+            model: Car model (e.g., Vitz)
+            year: Model year
 
         Returns:
             Path to the created video or None if failed
@@ -248,12 +383,29 @@ class VideoMaker:
             logger.error("No images provided")
             return None
 
+        # Title hook shown on first frame: "2022 Toyota Vitz — 1,500,000 ETB | አዲስ አበባ"
+        car_name = f"{year} {make} {model}".strip() if year else f"{make} {model}".strip()
+        price_m = price_etb / 1_000_000
+        if price_m >= 1:
+            price_str = f"{price_m:.2f}M ETB"
+        else:
+            price_str = f"{price_etb:,} ETB"
+        title_text = f"{car_name} — {price_str} | አዲስ አበባ" if car_name else price_str
+
         # Create frames
         frame_paths = []
         for i, img_path in enumerate(image_paths[:5]):  # Max 5 images
-            frame_path = self._create_slide(img_path, price_etb, listing_id, i)
+            frame_path = self._create_slide(
+                img_path, price_etb, listing_id, i,
+                title_text=title_text if i == 0 else None
+            )
             if frame_path:
                 frame_paths.append(frame_path)
+
+        # Append end card with comment-bait question
+        end_card = self._create_end_card(listing_id, make, model)
+        if end_card:
+            frame_paths.append(end_card)
 
         if not frame_paths:
             logger.error("No frames created")
@@ -308,8 +460,8 @@ class VideoMaker:
                     pass
 
     def generate_hashtags(self, make: str, model: str) -> str:
-        """Generate hashtags for the video."""
-        base_tags = "#AddisAbaba #EthiopiaCars #BYDEthiopia"
+        """Generate hashtags for the video (Amharic + English mix for Ethiopian TikTok SEO)."""
+        base_tags = "#EthiopiaCars #AddisAbaba #Mekina #መኪና #አዲስአበባ #ShegerMekina"
 
         # Add make-specific tags
         make_tags = {

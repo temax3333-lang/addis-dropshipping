@@ -28,7 +28,8 @@ jobs:
             libavcodec-extra \
             fonts-dejavu \
             fonts-liberation \
-            fonts-freefont-ttf
+            fonts-freefont-ttf \
+            fonts-noto-core
 
       - name: Install Python dependencies
         run: |

@@ -212,12 +212,13 @@ class DelalaOrchestrator:
             model = listing.get('model', '')
             hashtags = self.video_maker.generate_hashtags(make, model)
 
-            # TikTok-style caption
+            # TikTok-style caption with comment-bait (Ethiopian algorithm tactic)
             caption = (
                 f"🚗 {make} {model} ({listing.get('year', 2020)})\n"
                 f"💰 {listing.get('price_etb', 0):,} ETB\n"
                 f"📍 {listing.get('location', 'Addis Ababa')}\n"
                 f"📩 DM for details\n\n"
+                f"ይህ ዋጋ ተመጣጣኝ ነው ወይስ ተወዷል? ሀሳባችሁን ጻፉ 👇\n\n"
                 f"{hashtags}"
             )
 
@@ -277,7 +278,15 @@ class DelalaOrchestrator:
         video_path = f'/tmp/videos/{safe_id}.mp4'
         os.makedirs('/tmp/videos', exist_ok=True)
 
-        video_result = self.video_maker.create_video(image_paths, price_etb, listing_id, video_path)
+        video_result = self.video_maker.create_video(
+            image_paths,
+            price_etb,
+            listing_id,
+            video_path,
+            make=listing.get('make', ''),
+            model=listing.get('model', ''),
+            year=listing.get('year', 0)
+        )
 
         if video_result:
             # Upload to Neon Object Storage
