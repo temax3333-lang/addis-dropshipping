@@ -384,6 +384,8 @@ class VideoMaker:
             return None
 
         # Title hook shown on first frame: "2022 Toyota Vitz — 1,500,000 ETB | አዲስ አበባ"
+        price_etb = price_etb or 0
+        year = year or 0
         car_name = f"{year} {make} {model}".strip() if year else f"{make} {model}".strip()
         price_m = price_etb / 1_000_000
         if price_m >= 1:

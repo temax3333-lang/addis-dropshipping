@@ -180,8 +180,8 @@ class DelalaOrchestrator:
             caption = (
                 f"🚗 New Car Listing\n\n"
                 f"ID: {listing['listing_id']}\n"
-                f"Car: {make} {model} ({listing.get('year', 2020)})\n"
-                f"Price: {listing.get('price_etb', 0):,} ETB\n"
+                f"Car: {make} {model} ({listing.get('year') or 2020})\n"
+                f"Price: {(listing.get('price_etb') or 0):,} ETB\n"
                 f"Location: {listing.get('location', 'Addis Ababa')}\n\n"
                 f"{hashtags}"
             )
@@ -214,8 +214,8 @@ class DelalaOrchestrator:
 
             # TikTok-style caption with comment-bait (Ethiopian algorithm tactic)
             caption = (
-                f"🚗 {make} {model} ({listing.get('year', 2020)})\n"
-                f"💰 {listing.get('price_etb', 0):,} ETB\n"
+                f"🚗 {make} {model} ({listing.get('year') or 2020})\n"
+                f"💰 {(listing.get('price_etb') or 0):,} ETB\n"
                 f"📍 {listing.get('location', 'Addis Ababa')}\n"
                 f"📩 DM for details\n\n"
                 f"ይህ ዋጋ ተመጣጣኝ ነው ወይስ ተወዷል? ሀሳባችሁን ጻፉ 👇\n\n"
@@ -226,8 +226,8 @@ class DelalaOrchestrator:
                 'listing_id': listing['listing_id'],
                 'make': make,
                 'model': model,
-                'year': listing.get('year', 2020),
-                'price_etb': listing.get('price_etb', 0),
+                'year': listing.get('year') or 2020,
+                'price_etb': listing.get('price_etb') or 0,
                 'location': listing.get('location', 'Addis Ababa'),
                 'video_url': video_url,
                 'caption': caption,
@@ -266,7 +266,7 @@ class DelalaOrchestrator:
         self.sheets_writer.append_to_inventory(listing)
 
         # Generate video
-        price_etb = listing.get('price_etb', 0)
+        price_etb = listing.get('price_etb') or 0
         image_paths = listing.get('image_paths', [])
 
         if not image_paths:
@@ -285,7 +285,7 @@ class DelalaOrchestrator:
             video_path,
             make=listing.get('make', ''),
             model=listing.get('model', ''),
-            year=listing.get('year', 0)
+            year=listing.get('year') or 0
         )
 
         if video_result:
