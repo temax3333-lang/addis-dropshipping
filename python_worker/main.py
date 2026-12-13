@@ -57,6 +57,7 @@ class GoogleSheetsWriter:
         self.sheet_id = os.getenv('GOOGLE_SHEET_ID')
         self.inventory_tab = os.getenv('GOOGLE_SHEET_INVENTORY_TAB', 'Inventory')
         self.leads_tab = os.getenv('GOOGLE_SHEET_LEADS_TAB', 'Leads')
+        self.processed_tab = os.getenv('GOOGLE_SHEET_PROCESSED_TAB', 'Processed')
         self.service_account_info = None
 
         # Load service account
@@ -136,6 +137,54 @@ class GoogleSheetsWriter:
 
         except Exception as e:
             logger.error(f"Error writing to Google Sheets: {e}")
+            return False
+
+    def _ensure_processed_tab(self):
+        """Create the Processed tab if it doesn't exist."""
+        try:
+            sheet_meta = self.service.spreadsheets().get(
+                spreadsheetId=self.sheet_id
+            ).execute()
+            titles = [s['properties']['title'] for s in sheet_meta.get('sheets', [])]
+            if self.processed_tab not in titles:
+                self.service.spreadsheets().batchUpdate(
+                    spreadsheetId=self.sheet_id,
+                    body={'requests': [{'addSheet': {'properties': {'title': self.processed_tab}}}]}
+                ).execute()
+                logger.info(f"Created '{self.processed_tab}' tab")
+        except Exception as e:
+            logger.error(f"Error ensuring processed tab: {e}")
+
+    def load_processed_keys(self) -> set:
+        """Load all processed dedup keys from the Processed tab."""
+        if not self.service:
+            return set()
+        try:
+            self._ensure_processed_tab()
+            result = self.service.spreadsheets().values().get(
+                spreadsheetId=self.sheet_id,
+                range=f"{self.processed_tab}!A:A"
+            ).execute()
+            values = result.get('values', [])
+            return {row[0] for row in values if row}
+        except Exception as e:
+            logger.error(f"Error loading processed keys: {e}")
+            return set()
+
+    def mark_processed(self, key: str) -> bool:
+        """Append a dedup key to the Processed tab."""
+        if not self.service:
+            return False
+        try:
+            self.service.spreadsheets().values().append(
+                spreadsheetId=self.sheet_id,
+                range=f"{self.processed_tab}!A:A",
+                valueInputOption="USER_ENTERED",
+                body={'values': [[key]]}
+            ).execute()
+            return True
+        except Exception as e:
+            logger.error(f"Error marking processed key: {e}")
             return False
 
 
@@ -307,6 +356,13 @@ class DelalaOrchestrator:
 
         return listing
 
+    @staticmethod
+    def _dedup_key(listing: Dict) -> Optional[str]:
+        """Stable dedup key: telegram uses channel+message_id, jiji uses post_url."""
+        if listing.get('source') == 'telegram' and listing.get('channel') and listing.get('message_id'):
+            return f"tg:{listing['channel']}:{listing['message_id']}"
+        return listing.get('post_url') or None
+
     async def run(self, telegram_limit: int = 30, jiji_limit: int = 30):
         """Run the complete pipeline."""
         logger.info("Starting Delala pipeline (simplified)")
@@ -340,10 +396,22 @@ class DelalaOrchestrator:
 
         logger.info(f"Total listings scraped: {len(all_listings)}")
 
-        processed = 0
+        # Deduplicate: skip listings already processed in previous runs
+        processed_keys = self.sheets_writer.load_processed_keys()
+        new_listings = []
         for listing in all_listings:
+            key = self._dedup_key(listing)
+            if key and key in processed_keys:
+                continue
+            new_listings.append((listing, key))
+        logger.info(f"After dedup: {len(new_listings)} new listings ({len(all_listings) - len(new_listings)} already processed)")
+
+        processed = 0
+        for listing, key in new_listings:
             try:
                 await self.process_listing(listing)
+                if key:
+                    self.sheets_writer.mark_processed(key)
                 processed += 1
             except Exception as e:
                 logger.error(f"Error processing listing: {e}")
