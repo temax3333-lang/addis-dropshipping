@@ -258,14 +258,15 @@ class DelalaOrchestrator:
                 f"{hashtags}"
             )
 
-            # Send to personal Saved Messages (me)
+            # Post to configured channel, fallback to Saved Messages
+            destination = os.getenv('TG_POST_CHANNEL', '').strip() or 'me'
             await self.tg_client.send_file(
-                'me',
+                destination,
                 video_path,
                 caption=caption
             )
 
-            logger.info(f"Sent video for {listing['listing_id']} to Saved Messages")
+            logger.info(f"Sent video for {listing['listing_id']} to {destination}")
             return True
 
         except Exception as e:
