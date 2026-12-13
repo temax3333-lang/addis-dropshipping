@@ -62,20 +62,33 @@ class GoogleSheetsWriter:
         # Load service account
         sa_base64 = os.getenv('GOOGLE_SERVICE_ACCOUNT_BASE64')
         if sa_base64:
-            import base64
-            self.service_account_info = json.loads(base64.b64decode(sa_base64))
+            try:
+                import base64
+                self.service_account_info = json.loads(base64.b64decode(sa_base64))
+            except Exception as e:
+                logger.warning(f"Failed to load Google Sheets credentials: {e}")
+                self.service_account_info = None
         elif os.getenv('GOOGLE_SERVICE_ACCOUNT_PATH'):
-            with open(os.getenv('GOOGLE_SERVICE_ACCOUNT_PATH'), 'r') as f:
-                self.service_account_info = json.load(f)
+            try:
+                with open(os.getenv('GOOGLE_SERVICE_ACCOUNT_PATH'), 'r') as f:
+                    self.service_account_info = json.load(f)
+            except Exception as e:
+                logger.warning(f"Failed to load Google Sheets from path: {e}")
+                self.service_account_info = None
 
         if self.service_account_info:
-            credentials = service_account.Credentials.from_service_account_info(
-                self.service_account_info,
-                scopes=['https://www.googleapis.com/auth/spreadsheets']
-            )
-            self.service = build('sheets', 'v4', credentials=credentials)
+            try:
+                credentials = service_account.Credentials.from_service_account_info(
+                    self.service_account_info,
+                    scopes=['https://www.googleapis.com/auth/spreadsheets']
+                )
+                self.service = build('sheets', 'v4', credentials=credentials)
+            except Exception as e:
+                logger.warning(f"Failed to initialize Google Sheets service: {e}")
+                self.service = None
         else:
             logger.warning("No Google Sheets credentials configured")
+            self.service = None
 
     def append_to_inventory(self, listing: Dict) -> bool:
         """Append a listing to the Inventory sheet."""
