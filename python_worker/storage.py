@@ -50,7 +50,8 @@ class NeonStorage:
 
         try:
             self.s3_client.upload_file(video_path, self.bucket_name, key)
-            # Construct public URL (adjust based on your Neon storage configuration)
+            # Construct public URL for Neon Storage (path-style access)
+            # Format: {endpoint_url}/{bucket_name}/{key}
             public_url = f"{self.endpoint_url}/{self.bucket_name}/{key}"
             logger.info(f"Uploaded video to storage: {public_url}")
             return public_url
