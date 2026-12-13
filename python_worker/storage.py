@@ -4,6 +4,7 @@ Provides S3-compatible storage that branches with the database.
 """
 import os
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 import logging
 
@@ -30,7 +31,8 @@ class NeonStorage:
             's3',
             endpoint_url=self.endpoint_url,
             aws_access_key_id=self.access_key,
-            aws_secret_access_key=self.secret_key
+            aws_secret_access_key=self.secret_key,
+            config=Config(s3={'addressing_style': 'path'})
         )
 
     def upload_video(self, video_path: str, key: str) -> str:
