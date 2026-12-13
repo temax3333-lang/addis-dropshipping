@@ -64,6 +64,7 @@ jobs:
           LISTING_ID_START=1
           LOG_LEVEL=INFO
           EOF
+          echo "DEBUG: TG_SESSION_STRING length: ${#TG_SESSION_STRING}"
 
       - name: Run scraping pipeline
         run: |
