@@ -41,7 +41,6 @@ jobs:
 
       - name: Create environment file
         run: |
-          cd python_worker
           cat > .env << EOF
           TG_API_ID=${{ secrets.TG_API_ID }}
           TG_API_HASH=${{ secrets.TG_API_HASH }}
