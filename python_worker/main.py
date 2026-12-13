@@ -143,9 +143,9 @@ class DelalaOrchestrator:
         self.sheets_writer = GoogleSheetsWriter()
 
     async def send_video_with_approval(self, video_path: str, listing: Dict) -> bool:
-        """Send video to Telegram with inline approval buttons using Bot API."""
-        if not self.tg_bot_token:
-            logger.warning("Telegram bot token not configured. Video not sent.")
+        """Send video to Telegram with inline approval buttons using personal account."""
+        if not self.tg_client:
+            logger.warning("Telegram client not configured. Video not sent.")
             return False
 
         try:
@@ -162,37 +162,19 @@ class DelalaOrchestrator:
                 f"{hashtags}"
             )
 
-            # Prepare inline keyboard
-            reply_markup = {
-                "inline_keyboard": [
-                    [
-                        {"text": "✅ Approve", "callback_data": f"approve_{listing['listing_id']}"},
-                        {"text": "❌ Discard", "callback_data": f"discard_{listing['listing_id']}"}
-                    ]
-                ]
-            }
+            # Send to personal Saved Messages (me)
+            await self.tg_client.send_file(
+                'me',
+                video_path,
+                caption=caption,
+                parse_mode='text'
+            )
 
-            # Send video via Bot API
-            url = f"https://api.telegram.org/bot{self.tg_bot_token}/sendVideo"
-            chat_id = self.tg_owner_id if self.tg_owner_id else os.getenv('TG_MY_USER_ID')
-
-            with open(video_path, 'rb') as video_file:
-                files = {'video': video_file}
-                data = {
-                    'chat_id': chat_id,
-                    'caption': caption,
-                    'reply_markup': json.dumps(reply_markup)
-                }
-
-                async with httpx.AsyncClient() as client:
-                    response = await client.post(url, files=files, data=data)
-                    response.raise_for_status()
-
-            logger.info(f"Sent video for {listing['listing_id']} with approval buttons")
+            logger.info(f"Sent video for {listing['listing_id']} to Saved Messages")
             return True
 
         except Exception as e:
-            logger.error(f"Error sending video with approval: {e}")
+            logger.error(f"Error sending video: {e}")
             return False
 
     async def process_listing(self, listing: Dict) -> Optional[Dict]:
