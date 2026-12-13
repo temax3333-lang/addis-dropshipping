@@ -224,7 +224,7 @@ class DelalaOrchestrator:
             return listing
 
         # Use filename without special characters for Telegram
-        safe_id = listing_id.replace('#', 'AD')
+        safe_id = listing_id.replace('#', '')
         video_path = f'/tmp/videos/{safe_id}.mp4'
         os.makedirs('/tmp/videos', exist_ok=True)
 
