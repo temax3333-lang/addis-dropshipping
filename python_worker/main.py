@@ -429,15 +429,19 @@ class DelalaOrchestrator:
             finally:
                 await tg_scraper.disconnect()
 
-        logger.info("Scraping Jiji Ethiopia...")
-        jiji_scraper = JijiCarScraper()
-        await jiji_scraper.start()
-        try:
-            jiji_listings = await jiji_scraper.scrape_category(max_listings=jiji_limit)
-            logger.info(f"Scraped {len(jiji_listings)} listings from Jiji")
-            all_listings.extend(jiji_listings)
-        finally:
-            await jiji_scraper.stop()
+        # Jiji geo-blocks foreign/datacenter IPs (GitHub Actions) — opt-in only
+        if os.getenv('JIJI_ENABLED', 'false').lower() == 'true':
+            logger.info("Scraping Jiji Ethiopia...")
+            jiji_scraper = JijiCarScraper()
+            await jiji_scraper.start()
+            try:
+                jiji_listings = await jiji_scraper.scrape_category(max_listings=jiji_limit)
+                logger.info(f"Scraped {len(jiji_listings)} listings from Jiji")
+                all_listings.extend(jiji_listings)
+            finally:
+                await jiji_scraper.stop()
+        else:
+            logger.info("Jiji scraping disabled (JIJI_ENABLED != true)")
 
         logger.info(f"Total listings scraped: {len(all_listings)}")
 
