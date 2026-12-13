@@ -9,6 +9,7 @@ import asyncio
 import logging
 import json
 import random
+import re
 from typing import List, Dict, Optional
 from datetime import datetime
 from pathlib import Path
@@ -170,6 +171,26 @@ class GoogleSheetsWriter:
         except Exception as e:
             logger.error(f"Error loading processed keys: {e}")
             return set()
+
+    def get_max_listing_num(self) -> int:
+        """Return the highest #AD number already used in the Inventory tab."""
+        if not self.service:
+            return 0
+        try:
+            result = self.service.spreadsheets().values().get(
+                spreadsheetId=self.sheet_id,
+                range=f"{self.inventory_tab}!A:A"
+            ).execute()
+            highest = 0
+            for row in result.get('values', []):
+                if row:
+                    m = re.search(r'AD(\d+)', str(row[0]))
+                    if m:
+                        highest = max(highest, int(m.group(1)))
+            return highest
+        except Exception as e:
+            logger.error(f"Error reading max listing ID: {e}")
+            return 0
 
     def mark_processed(self, key: str) -> bool:
         """Append a dedup key to the Processed tab."""
@@ -444,6 +465,13 @@ class DelalaOrchestrator:
             logger.info("Jiji scraping disabled (JIJI_ENABLED != true)")
 
         logger.info(f"Total listings scraped: {len(all_listings)}")
+
+        # Resume listing IDs from the highest #AD already in the sheet
+        max_num = self.sheets_writer.get_max_listing_num()
+        env_start = int(os.getenv('LISTING_ID_START', '1'))
+        if max_num >= env_start:
+            self.id_generator.current = max_num + 1
+            logger.info(f"Resuming listing IDs from #{self.id_generator.current:04d}")
 
         # Deduplicate: skip listings already processed in previous runs
         processed_keys = self.sheets_writer.load_processed_keys()
