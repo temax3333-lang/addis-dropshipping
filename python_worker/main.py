@@ -245,18 +245,17 @@ class DelalaOrchestrator:
             return False
 
         try:
-            make = listing.get('make', 'Car')
+            make = listing.get('make', '')
             model = listing.get('model', '')
+            car_name = f"{make} {model}".strip() or 'Car'
             hashtags = self.video_maker.generate_hashtags(make, model)
-            hook = listing.get('comment_hook', ('', ''))[0]
-
+            price_line = f"Price: {(listing.get('price_etb') or 0):,} ETB\n" if listing.get('price_etb') else ""
             caption = (
                 f"🚗 New Car Listing\n\n"
                 f"ID: {listing['listing_id']}\n"
-                f"Car: {make} {model} ({listing.get('year') or 2020})\n"
-                f"Price: {(listing.get('price_etb') or 0):,} ETB\n"
+                f"Car: {car_name} ({listing.get('year') or 2020})\n"
+                f"{price_line}"
                 f"Location: {listing.get('location', 'Addis Ababa')}\n\n"
-                f"{hook}\n\n"
                 f"{hashtags}"
             )
 
@@ -275,59 +274,23 @@ class DelalaOrchestrator:
             logger.error(f"Error sending video: {e}")
             return False
 
-    def _generate_comment_hook(self, listing: Dict) -> tuple:
-        """Generate a fresh Amharic+English comment-bait hook via Gemini, with fallback."""
-        api_key = os.getenv('GEMINI_API_KEY')
-        if not api_key:
-            return self.video_maker.get_comment_hook(listing.get('listing_id', ''))
-
-        make = listing.get('make', 'car')
-        model = listing.get('model', '')
-        price = listing.get('price_etb') or 0
-
-        prompt = (
-            "You write TikTok comment-bait questions for Ethiopian car buyers in Addis Ababa. "
-            f"Car: {make} {model}, price {price:,} ETB. "
-            "Write ONE short Amharic question (max 15 words) that makes viewers comment "
-            "(e.g. asking if price is fair, km, bank loan, or which is better). "
-            "Then a short English translation. "
-            "Reply in EXACTLY this format, two lines only:\n"
-            "AMHARIC_QUESTION\nENGLISH_QUESTION"
-        )
-
-        try:
-            resp = httpx.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{os.getenv('GEMINI_MODEL', 'gemini-2.5-flash')}:generateContent?key={api_key}",
-                json={"contents": [{"parts": [{"text": prompt}]}]},
-                timeout=15
-            )
-            resp.raise_for_status()
-            text = resp.json()['candidates'][0]['content']['parts'][0]['text'].strip()
-            lines = [l.strip() for l in text.split('\n') if l.strip()]
-            if len(lines) >= 2:
-                logger.info(f"Gemini generated hook for {listing.get('listing_id')}: {lines[0][:50]}")
-                return (lines[0], lines[1])
-        except Exception as e:
-            logger.warning(f"Gemini hook generation failed, using fallback: {e}")
-
-        return self.video_maker.get_comment_hook(listing.get('listing_id', ''))
-
     def _build_tiktok_caption(self, listing: Dict) -> tuple:
         """Build (caption, hashtags) for TikTok/Buffer posts."""
-        make = listing.get('make', 'Car')
+        make = listing.get('make', '')
         model = listing.get('model', '')
+        car_name = f"{make} {model}".strip() or 'Car'
         # Cap at 5 hashtags (Buffer/TikTok limit); lead with car-specific tag
         all_tags = self.video_maker.generate_hashtags(make, model).split()
-        car_tags = [t for t in all_tags if 'Ethiopia' in t or make.lower() in t.lower()]
+        car_tags = [t for t in all_tags if 'Ethiopia' in t or (make and make.lower() in t.lower())]
         base_tags = [t for t in all_tags if t not in car_tags]
         hashtags = ' '.join((car_tags + base_tags)[:5])
-        amharic_hook = listing.get('comment_hook', self.video_maker.get_comment_hook(listing['listing_id']))[0]
+        price = listing.get('price_etb') or 0
+        price_line = f"💰 {price:,} ETB\n" if price else ""
         caption = (
-            f"🚗 {make} {model} ({listing.get('year') or 2020})\n"
-            f"💰 {(listing.get('price_etb') or 0):,} ETB\n"
+            f"🚗 {car_name} ({listing.get('year') or 2020})\n"
+            f"{price_line}"
             f"📍 {listing.get('location', 'Addis Ababa')}\n"
             f"📩 DM for details\n\n"
-            f"{amharic_hook}\n\n"
             f"{hashtags}"
         )
         return caption, hashtags
@@ -400,10 +363,6 @@ class DelalaOrchestrator:
         video_path = f'/tmp/videos/{safe_id}.mp4'
         os.makedirs('/tmp/videos', exist_ok=True)
 
-        # Generate a fresh comment-bait hook (Gemini or fallback pool)
-        comment_hook = self._generate_comment_hook(listing)
-        listing['comment_hook'] = comment_hook
-
         video_result = self.video_maker.create_video(
             image_paths,
             price_etb,
@@ -411,8 +370,7 @@ class DelalaOrchestrator:
             video_path,
             make=listing.get('make', ''),
             model=listing.get('model', ''),
-            year=listing.get('year') or 0,
-            comment_hook=comment_hook
+            year=listing.get('year') or 0
         )
 
         if video_result:
