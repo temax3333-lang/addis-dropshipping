@@ -447,9 +447,9 @@ class VideoMaker:
                 # Add last frame with explicit duration
                 f.write(f"file '{frame_paths[-1]}'\n")
 
-            # Optional background music — loops a track from MUSIC_DIR,
-            # picked deterministically per listing for variety
-            music_path = self._pick_music(listing_id)
+            # Optional background music — random track from MUSIC_DIR,
+            # random start offset, 1s fade-out at video end
+            music_path, music_offset = self._pick_music()
             cmd = [
                 'ffmpeg',
                 '-y',  # Overwrite output
@@ -458,14 +458,16 @@ class VideoMaker:
                 '-i', concat_file,
             ]
             if music_path:
-                cmd += ['-stream_loop', '-1', '-i', music_path]
+                cmd += ['-stream_loop', '-1', '-ss', str(music_offset), '-i', music_path]
             cmd += [
                 '-vf', 'fps=30',  # TikTok requires 23-60fps; concat durations hold each slide
             ]
             if music_path:
+                video_secs = len(frame_paths) * self.SLIDE_DURATION
+                fade_start = max(0.0, video_secs - 1.0)
                 cmd += [
                     '-map', '0:v', '-map', '1:a',
-                    '-af', 'volume=0.3',
+                    '-af', f'volume=0.3,afade=t=out:st={fade_start:.2f}:d=1',
                     '-c:a', 'aac', '-b:a', '128k',
                     '-shortest',
                 ]
@@ -499,24 +501,32 @@ class VideoMaker:
                 except:
                     pass
 
-    def _pick_music(self, listing_id: str) -> Optional[str]:
-        """Pick a background music track deterministically per listing."""
+    def _pick_music(self) -> tuple:
+        """Pick a random background track + random start offset (seconds)."""
+        import random
         music_dir = os.getenv(
             'VIDEO_MUSIC_DIR',
             os.path.join(os.path.dirname(os.path.abspath(__file__)), 'music')
         )
         if not os.path.isdir(music_dir):
-            return None
+            return None, 0
         tracks = [
             os.path.join(music_dir, f) for f in sorted(os.listdir(music_dir))
             if f.lower().endswith(('.mp3', '.m4a', '.aac', '.wav', '.ogg'))
         ]
         if not tracks:
-            return None
-        import hashlib
-        idx = int(hashlib.md5(listing_id.encode()).hexdigest(), 16) % len(tracks)
-        logger.info(f"Music track: {os.path.basename(tracks[idx])}")
-        return tracks[idx]
+            return None, 0
+        path = random.choice(tracks)
+        offset = 0.0
+        try:
+            from mutagen.mp3 import MP3
+            dur = MP3(path).info.length
+            # keep at least ~10s of audio after the offset
+            offset = random.uniform(0, max(0.0, dur - 10.0))
+        except Exception:
+            pass
+        logger.info(f"Music track: {os.path.basename(path)} @ {offset:.1f}s")
+        return path, offset
 
     def generate_hashtags(self, make: str, model: str) -> str:
         """Generate hashtags for the video (Amharic + English mix for Ethiopian TikTok SEO)."""
