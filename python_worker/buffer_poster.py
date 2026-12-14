@@ -39,15 +39,22 @@ class BufferPoster:
         if self.channel_id:
             return
         data = await self._query(
-            '{ account { organizations { id channels { id name service } } } }'
+            '{ account { organizations { id } } }'
         )
-        for org in (data.get('account') or {}).get('organizations', []):
-            self._org_id = org['id']
-            for ch in org.get('channels', []):
-                if ch.get('service') == 'tiktok':
-                    self.channel_id = ch['id']
-                    logger.info(f"Buffer: using TikTok channel {ch.get('name')} ({self.channel_id})")
-                    return
+        orgs = (data.get('account') or {}).get('organizations', [])
+        if not orgs:
+            raise RuntimeError("No Buffer organization found")
+        org_id = orgs[0]['id']
+        self._org_id = org_id
+
+        data = await self._query(
+            '{ channels(input: {organizationId: "%s"}) { id name service } }' % org_id
+        )
+        for ch in data.get('channels', []):
+            if ch.get('service') == 'tiktok':
+                self.channel_id = ch['id']
+                logger.info(f"Buffer: using TikTok channel {ch.get('name')} ({self.channel_id})")
+                return
         raise RuntimeError("No TikTok channel found in Buffer account")
 
     async def schedule_video(self, video_url: str, caption: str, listing_id: str) -> bool:
