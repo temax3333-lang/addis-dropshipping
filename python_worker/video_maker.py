@@ -454,7 +454,7 @@ class VideoMaker:
                 '-f', 'concat',
                 '-safe', '0',
                 '-i', concat_file,
-                '-vf', f'fps=1/{self.SLIDE_DURATION}',
+                '-vf', 'fps=30',  # TikTok requires 23-60fps; concat durations hold each slide
                 '-c:v', 'libx264',
                 '-preset', self.FFMPEG_PRESET,
                 '-crf', str(self.FFMPEG_CRF),
