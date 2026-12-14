@@ -235,6 +235,8 @@ class DelalaOrchestrator:
         self.video_maker = VideoMaker()
         self.sheets_writer = GoogleSheetsWriter()
         self.storage = NeonStorage()
+        from buffer_poster import BufferPoster
+        self.buffer_poster = BufferPoster()
 
     async def send_video_with_approval(self, video_path: str, listing: Dict) -> bool:
         """Send video to Telegram with inline approval buttons using personal account."""
@@ -310,6 +312,22 @@ class DelalaOrchestrator:
 
         return self.video_maker.get_comment_hook(listing.get('listing_id', ''))
 
+    def _build_tiktok_caption(self, listing: Dict) -> tuple:
+        """Build (caption, hashtags) for TikTok/Buffer posts."""
+        make = listing.get('make', 'Car')
+        model = listing.get('model', '')
+        hashtags = self.video_maker.generate_hashtags(make, model)
+        amharic_hook = listing.get('comment_hook', self.video_maker.get_comment_hook(listing['listing_id']))[0]
+        caption = (
+            f"🚗 {make} {model} ({listing.get('year') or 2020})\n"
+            f"💰 {(listing.get('price_etb') or 0):,} ETB\n"
+            f"📍 {listing.get('location', 'Addis Ababa')}\n"
+            f"📩 DM for details\n\n"
+            f"{amharic_hook}\n\n"
+            f"{hashtags}"
+        )
+        return caption, hashtags
+
     def send_to_make_webhook(self, listing: Dict, video_url: str) -> bool:
         """Send listing data and video URL to Make.com webhook for TikTok posting."""
         webhook_url = os.getenv('MAKE_WEBHOOK_URL')
@@ -320,18 +338,7 @@ class DelalaOrchestrator:
         try:
             make = listing.get('make', 'Car')
             model = listing.get('model', '')
-            hashtags = self.video_maker.generate_hashtags(make, model)
-
-            # TikTok-style caption with comment-bait (same hook as video end card)
-            amharic_hook = listing.get('comment_hook', self.video_maker.get_comment_hook(listing['listing_id']))[0]
-            caption = (
-                f"🚗 {make} {model} ({listing.get('year') or 2020})\n"
-                f"💰 {(listing.get('price_etb') or 0):,} ETB\n"
-                f"📍 {listing.get('location', 'Addis Ababa')}\n"
-                f"📩 DM for details\n\n"
-                f"{amharic_hook}\n\n"
-                f"{hashtags}"
-            )
+            caption, hashtags = self._build_tiktok_caption(listing)
 
             payload = {
                 'listing_id': listing['listing_id'],
@@ -415,6 +422,11 @@ class DelalaOrchestrator:
             # Send webhook to Make.com for TikTok posting (opt-in)
             if video_url and os.getenv('ENABLE_MAKE_WEBHOOK', 'false').lower() == 'true':
                 self.send_to_make_webhook(listing, video_url)
+
+            # Schedule to TikTok via Buffer (auto if BUFFER_API_KEY set)
+            if video_url and self.buffer_poster.enabled:
+                caption, _ = self._build_tiktok_caption(listing)
+                await self.buffer_poster.schedule_video(video_url, caption, listing_id)
 
             try:
                 os.remove(video_path)
