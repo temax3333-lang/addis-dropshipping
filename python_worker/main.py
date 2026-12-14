@@ -316,7 +316,11 @@ class DelalaOrchestrator:
         """Build (caption, hashtags) for TikTok/Buffer posts."""
         make = listing.get('make', 'Car')
         model = listing.get('model', '')
-        hashtags = self.video_maker.generate_hashtags(make, model)
+        # Cap at 5 hashtags (Buffer/TikTok limit); lead with car-specific tag
+        all_tags = self.video_maker.generate_hashtags(make, model).split()
+        car_tags = [t for t in all_tags if 'Ethiopia' in t or make.lower() in t.lower()]
+        base_tags = [t for t in all_tags if t not in car_tags]
+        hashtags = ' '.join((car_tags + base_tags)[:5])
         amharic_hook = listing.get('comment_hook', self.video_maker.get_comment_hook(listing['listing_id']))[0]
         caption = (
             f"🚗 {make} {model} ({listing.get('year') or 2020})\n"
