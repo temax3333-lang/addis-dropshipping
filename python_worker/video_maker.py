@@ -447,14 +447,29 @@ class VideoMaker:
                 # Add last frame with explicit duration
                 f.write(f"file '{frame_paths[-1]}'\n")
 
-            # FFmpeg command
+            # Optional background music — loops a track from MUSIC_DIR,
+            # picked deterministically per listing for variety
+            music_path = self._pick_music(listing_id)
             cmd = [
                 'ffmpeg',
                 '-y',  # Overwrite output
                 '-f', 'concat',
                 '-safe', '0',
                 '-i', concat_file,
+            ]
+            if music_path:
+                cmd += ['-stream_loop', '-1', '-i', music_path]
+            cmd += [
                 '-vf', 'fps=30',  # TikTok requires 23-60fps; concat durations hold each slide
+            ]
+            if music_path:
+                cmd += [
+                    '-map', '0:v', '-map', '1:a',
+                    '-af', 'volume=0.3',
+                    '-c:a', 'aac', '-b:a', '128k',
+                    '-shortest',
+                ]
+            cmd += [
                 '-c:v', 'libx264',
                 '-preset', self.FFMPEG_PRESET,
                 '-crf', str(self.FFMPEG_CRF),
@@ -483,6 +498,25 @@ class VideoMaker:
                     os.remove(frame_path)
                 except:
                     pass
+
+    def _pick_music(self, listing_id: str) -> Optional[str]:
+        """Pick a background music track deterministically per listing."""
+        music_dir = os.getenv(
+            'VIDEO_MUSIC_DIR',
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), 'music')
+        )
+        if not os.path.isdir(music_dir):
+            return None
+        tracks = [
+            os.path.join(music_dir, f) for f in sorted(os.listdir(music_dir))
+            if f.lower().endswith(('.mp3', '.m4a', '.aac', '.wav', '.ogg'))
+        ]
+        if not tracks:
+            return None
+        import hashlib
+        idx = int(hashlib.md5(listing_id.encode()).hexdigest(), 16) % len(tracks)
+        logger.info(f"Music track: {os.path.basename(tracks[idx])}")
+        return tracks[idx]
 
     def generate_hashtags(self, make: str, model: str) -> str:
         """Generate hashtags for the video (Amharic + English mix for Ethiopian TikTok SEO)."""
