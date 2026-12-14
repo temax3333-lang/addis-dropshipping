@@ -15,10 +15,11 @@ Every day at **7:30 AM, 12:30 PM, and 8:00 PM EAT**, GitHub Actions runs a Pytho
 1. **Scrapes** car listings from **17 Telegram channels** (Jiji optional — geo-blocked, see §7)
 2. **Filters** strictly for car posts (car-specific keywords, photo media only — phone/camera/video posts rejected)
 3. **Deduplicates** against a `Processed` tab in Google Sheets — each listing processed once ever
-4. **Generates** a clean 1080×1920 vertical slideshow per listing (Pillow + FFmpeg, **no text overlays** — captions added manually at post time)
+4. **Generates** a 1080×1920 vertical slideshow per listing (Pillow + FFmpeg — badge, price banner when known, listing ID tag)
 5. **Uploads** the video to Neon Object Storage (public S3-compatible bucket)
-6. **Delivers** the video to your Telegram **Saved Messages** with a caption containing an Amharic comment-bait hook
-7. **Sends a reminder** to Saved Messages summarizing how many new videos are ready for TikTok posting
+6. **Posts the video to the Telegram channel** `@ShegermekinaCarMarket` (Telethon, `TG_POST_CHANNEL`)
+7. **Schedules the video to TikTok** via Buffer GraphQL API (`addToQueue`, auto-publish at queue times)
+8. **Sends a reminder** to Saved Messages summarizing how many new videos were posted
 
 Seller identities are protected: videos use generated IDs like `#AD0001`, never seller names or showroom names.
 
@@ -41,19 +42,24 @@ Seller identities are protected: videos use generated IDs like `#AD0001`, never 
 │    ├── jiji_scraper.py    → Jiji JSON API (opt-in, geo-blocked) │
 │    ├── video_maker.py     → Pillow slides + FFmpeg → MP4        │
 │    ├── storage.py         → boto3 → Neon Object Storage         │
+│    ├── buffer_poster.py   → Buffer GraphQL API → TikTok queue   │
 │    └── GoogleSheetsWriter → Inventory + Processed tabs          │
-└──────┬──────────────────────┬───────────────────────────────────┘
-       │                      │
-       ▼                      ▼
-┌────────────┐        ┌──────────────────┐        ┌──────────────┐
-│ TELEGRAM   │        │ NEON OBJECT      │        │ GOOGLE SHEETS│
-│ Saved Msgs │        │ STORAGE          │        │ Inventory +  │
-│ (Telethon  │        │ delala-videos    │        │ Processed    │
-│  session)  │        │ (Public bucket)  │        │ (dedup)      │
-└────────────┘        └──────────────────┘        └──────────────┘
+└──────┬──────────────┬──────────────┬──────────────┬─────────────┘
+       │              │              │              │
+       ▼              ▼              ▼              ▼
+┌────────────┐  ┌────────────┐  ┌───────────┐  ┌──────────────┐
+│ TELEGRAM   │  │ NEON       │  │ BUFFER    │  │ GOOGLE SHEETS│
+│ channel    │  │ Object     │  │ GraphQL   │  │ Inventory +  │
+│ @Sheger-   │  │ Storage    │  │ API       │  │ Processed    │
+│ mekinaCar- │  │ delala-    │  │ addToQueue│  │ (dedup + ID  │
+│ Market +   │  │ videos     │  │ → TikTok  │  │  counter)    │
+│ Saved Msgs │  │ (Public)   │  │ auto-post │  │              │
+└────────────┘  └────────────┘  └───────────┘  └──────────────┘
 ```
 
-**Make.com webhook:** code retained but disabled by default (`ENABLE_MAKE_WEBHOOK=false`). Free-tier queue issues made it unreliable; TikTok posting is currently manual.
+**Make.com webhook:** code retained but disabled (`ENABLE_MAKE_WEBHOOK=false`) — replaced by direct Telethon channel posting + Buffer API.
+
+**TikTok path:** pipeline → Buffer `createPost` (`schedulingType: automatic`, `mode: addToQueue`, video asset = public Neon URL) → Buffer publishes to `@shegermekinacarmarket` at configured queue times. Free plan = 10 queued posts/channel; queue-full rejections are non-fatal.
 
 ---
 
@@ -63,11 +69,12 @@ Seller identities are protected: videos use generated IDs like `#AD0001`, never 
 
 | File | Purpose |
 |------|---------|
-| `main.py` | Orchestrator: scrape → dedup → Sheets → video → upload → Telegram → reminder. Includes `_generate_comment_hook()` (Gemini API, falls back to 16-hook pool) |
+| `main.py` | Orchestrator: scrape → dedup → Sheets → video → upload → TG channel → Buffer → reminder. Includes `_generate_comment_hook()` (Gemini API, falls back to 16-hook pool) |
 | `tg_scraper.py` | Telethon scraper; strict car-keyword filter (word-boundary Latin + Amharic), skips video posts, extracts phone/price/year |
 | `jiji_scraper.py` | **JSON API scraper** (`/api_web/v1/listing?slug=vehicles&sort=new`) — no Playwright; parses price_obj, attrs, details; images webp→jpg via Pillow |
-| `video_maker.py` | Clean 9:16 slideshow: blurred bg + centered photo, 2s/slide, max 5 images. All text overlays removed |
+| `video_maker.py` | 9:16 slideshow: blurred bg + centered photo, 2s/slide, max 5 images. Overlays: top badge, bottom price banner (only when price known), right-side `#ADxxxx` ID tag |
 | `storage.py` | boto3 S3 client → Neon Object Storage |
+| `buffer_poster.py` | Buffer GraphQL API client: auto-discovers TikTok channel, `createPost` with `addToQueue` + video URL asset; graceful on queue-full |
 | `requirements.txt` | telethon, httpx, Pillow, boto3, google-api (Playwright removed) |
 
 ### Supporting Files
@@ -89,11 +96,25 @@ Listing scraped (Telegram channel)
   → images downloaded to /tmp/car_images/TEMP_xxx/
   → Google Sheets append → Inventory tab (seller phone + masked)
   → Gemini generates Amharic comment hook (fallback: random of 16)
-  → video_maker.create_video() → /tmp/videos/AD0001.mp4 (clean slides)
+  → video_maker.create_video() → /tmp/videos/AD0001.mp4
   → storage.upload_video() → Neon public URL
-  → Telethon send_file('me') → Saved Messages (caption incl. hook)
+  → Telethon send_file(TG_POST_CHANNEL or 'me') → channel/Saved Messages
+  → Buffer createPost(addToQueue, video=Neon URL) → TikTok queue
   → key written to Processed tab (never reprocessed)
   → end of run: reminder message to Saved Messages if sent_count > 0
+```
+
+TikTok caption (auto-built, max 5 hashtags, car-specific tags first):
+
+```
+🚗 Toyota Vitz (2018)
+💰 950,000 ETB
+📍 Addis Ababa
+📩 DM for details
+
+{amharic_hook}
+
+#ToyotaEthiopia #ToyotaVitzEthiopia #EthiopiaCars #AddisAbaba #Mekina
 ```
 
 Webhook payload (only sent if `ENABLE_MAKE_WEBHOOK=true`):
@@ -131,6 +152,9 @@ Configured via `TG_CHANNELS_TO_SCRAPE` secret (comma-separated). Content-protect
 | `GOOGLE_SERVICE_ACCOUNT_BASE64` | Service-account JSON → Sheets ✅ working |
 | `GOOGLE_SHEET_ID` (+ tab envs) | Spreadsheet + tab names |
 | `GEMINI_API_KEY` | Gemini hook generation (optional — falls back to pool) |
+| `TG_POST_CHANNEL` | Telegram channel for video posts (`@ShegermekinaCarMarket`) |
+| `BUFFER_API_KEY` | Buffer GraphQL API key → TikTok auto-posting |
+| `BUFFER_CHANNEL_ID` | Optional — auto-discovers TikTok channel if unset |
 | `MAKE_WEBHOOK_URL` | Make.com webhook (only used if enabled) |
 | `ENABLE_MAKE_WEBHOOK` | `false` — webhook disabled |
 | `JIJI_ENABLED` | unset/false — Jiji disabled on CI |
@@ -147,9 +171,10 @@ The `GOOGLE_SERVICE_ACCOUNT_BASE64` and both local `service_account.json` files 
 ### ✅ Working
 - 3× daily cron at EAT peak hours + manual trigger
 - Telegram scraping across 17 channels, strict car-only filter
-- Dedup via Processed tab (no repeat videos)
-- Clean video generation (no text overlays)
-- Neon public upload + Saved Messages delivery with hook caption
+- Dedup via Processed tab (no repeat videos); listing IDs resume from Sheet max `#AD`
+- Video generation (badge + conditional price banner + ID tag)
+- Neon public upload + **Telegram channel posting** (`@ShegermekinaCarMarket`)
+- **Buffer API → TikTok auto-queue** (`shegermekinacarmarket`, `addToQueue`)
 - Google Sheets Inventory (seller phones captured) + Processed tabs
 - End-of-run reminder message
 - Gemini hook generation (when key set; pool fallback otherwise)
@@ -160,8 +185,8 @@ The `GOOGLE_SERVICE_ACCOUNT_BASE64` and both local `service_account.json` files 
 - **Video yield**: listings with corrupt/missing images still skip video (marked processed — won't retry).
 
 ### ❌ Not Doing (by choice)
-- Make.com auto-posting (free-tier queue failures; manual TikTok posting for now)
-- TikTok/IG/FB API posting (needs approved developer apps)
+- Make.com auto-posting (replaced by direct Telethon channel post + Buffer API)
+- TikTok Content Posting API (official path — needs developer app review/audit; Buffer covers the interim)
 
 ---
 
@@ -186,15 +211,16 @@ GitHub → Actions → "Delala Car Brokerage Pipeline" → **Run workflow**.
 INFO:__main__:Scraped N listings from Telegram
 INFO:__main__:After dedup: N new listings (M already processed)
 INFO:storage:Uploaded video to storage: .../delala-videos/ADxxxx.mp4
-INFO:__main__:Sent video for #ADxxxx to Saved Messages
+INFO:__main__:Sent video for #ADxxxx to @ShegermekinaCarMarket
+INFO:buffer_poster:Buffer scheduled #ADxxxx → post ...
 INFO:__main__:Sent reminder to Saved Messages (N videos)
 ```
 
 ### Daily workflow
-1. Get Telegram reminder → open Saved Messages
-2. Watch videos, pick top 3–4 cars
-3. Write caption (hook suggestion is in the video caption) → post to TikTok
-4. Optional: log posted listing IDs back to Sheets for analytics
+1. Videos auto-post to `@ShegermekinaCarMarket` + auto-queue to TikTok via Buffer
+2. Buffer publishes at configured queue times (set 4–5 slots first days, then 10)
+3. Optional: monitor TikTok analytics → which listing IDs convert
+4. Lead path unchanged: buyer comments/DMs → `#ADxxxx` → Inventory tab → seller phone
 
 ### Lead lookup
 - Listing ID `#ADxxxx` → Inventory tab row → seller phone (column L raw / M masked)
@@ -208,5 +234,6 @@ INFO:__main__:Sent reminder to Saved Messages (N videos)
 2. **Top-N selection** — score listings (photos, price completeness, hot models) and cap videos/run to control volume.
 3. **Duplicate-car detection** — same car across channels (match by phone+price) → single video.
 4. **Jiji via Ethiopian IP** — run scraper on local machine/Android phone on Ethio Telecom; write to a "Jiji Inbox" Sheet tab the worker reads.
-5. **TikTok Content Posting API** — official auto-posting (needs developer app approval).
-6. **Analytics** — track which listing IDs get posted → learn which makes/models convert.
+5. **TikTok Content Posting API** — official direct posting (needs developer app review + audit; could replace Buffer and lift the 10-post queue cap).
+6. **Buffer queue management** — free plan caps at 10 queued posts; if runs outpace slots, add per-run scheduling spread or upgrade plan.
+7. **Analytics** — track which listing IDs get posted → learn which makes/models convert.
