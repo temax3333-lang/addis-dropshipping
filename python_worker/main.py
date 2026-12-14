@@ -500,10 +500,11 @@ class DelalaOrchestrator:
         # Personal reminder in Saved Messages when new videos are ready
         if sent_count > 0 and self.tg_client:
             try:
+                dest = os.getenv('TG_POST_CHANNEL', '').strip() or 'Saved Messages'
                 reminder = (
-                    f"🚗 *{sent_count} new car videos* are in Saved Messages!\n\n"
-                    f"⏰ TikTok peak window — review the videos above, "
-                    f"write your caption, and post your top picks to *TikTok*."
+                    f"🚗 *{sent_count} new car videos* posted to {dest}!\n\n"
+                    f"⏰ TikTok peak window — write your caption and cross-post "
+                    f"your top picks to *TikTok*."
                 )
                 await self.tg_client.send_message('me', reminder, parse_mode='md')
                 logger.info(f"Sent reminder to Saved Messages ({sent_count} videos)")
