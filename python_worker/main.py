@@ -285,12 +285,12 @@ class DelalaOrchestrator:
         base_tags = [t for t in all_tags if t not in car_tags]
         hashtags = ' '.join((car_tags + base_tags)[:5])
         price = listing.get('price_etb') or 0
-        price_line = f"💰 {price:,} ETB\n" if price else ""
+        price_tag = f"{price:,} ETB" if price else "Price on DM"
+        # Lead with price — it's the hook that stops the scroll
         caption = (
-            f"🚗 {car_name} ({listing.get('year') or 2020})\n"
-            f"{price_line}"
+            f"🚗 {price_tag} — {car_name} ({listing.get('year') or 2020})\n"
             f"📍 {listing.get('location', 'Addis Ababa')}\n"
-            f"📩 DM for details\n\n"
+            f"💬 DM for details & test drive 📩\n\n"
             f"{hashtags}"
         )
         return caption, hashtags

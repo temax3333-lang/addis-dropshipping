@@ -383,6 +383,8 @@ class VideoMaker:
             if price_etb:
                 bg = self._add_price_banner(bg, price_etb)
             bg = self._add_listing_id(bg, listing_id)
+            if index == 0 and title_text:
+                bg = self._add_title_hook(bg, title_text)
 
             # Save frame
             frame_path = os.path.join(self.temp_dir, f'frame_{index:04d}.jpg')
@@ -425,10 +427,13 @@ class VideoMaker:
             logger.error("No images provided")
             return None
 
-        # Create frames — badge + price banner only, no title hook
+        # Create frames — badge + price banner + title hook on first frame
+        car_name = f'{make} {model}'.strip() or 'Car'
+        title_text = f'{car_name} — {price_etb:,} ETB' if price_etb else car_name
         frame_paths = []
         for i, img_path in enumerate(image_paths[:5]):  # Max 5 images
-            frame_path = self._create_slide(img_path, price_etb, listing_id, i)
+            frame_path = self._create_slide(img_path, price_etb, listing_id, i,
+                                            title_text=title_text if i == 0 else None)
             if frame_path:
                 frame_paths.append(frame_path)
 
