@@ -28,8 +28,10 @@ class VideoMaker:
     HEIGHT = int(os.getenv('VIDEO_HEIGHT', '1920'))
 
     # Configuration
-    SLIDE_DURATION = int(os.getenv('VIDEO_SLIDE_DURATION', '2'))
+    SLIDE_DURATION = float(os.getenv('VIDEO_SLIDE_DURATION', '1.6'))
     BADGE_TEXT = os.getenv('VIDEO_BADGE_TEXT', 'VERIFIED DEAL • ADDIS ABABA')
+    HOOK_TEXT = os.getenv('VIDEO_HOOK_TEXT') or 'ADDIS DEAL ALERT — CHECK THE PRICE'
+    CTA_TEXT = os.getenv('VIDEO_CTA_TEXT') or 'DM our Telegram Bot in Bio for Viewing'
     FFMPEG_PRESET = os.getenv('FFMPEG_PRESET', 'medium')
     FFMPEG_CRF = int(os.getenv('FFMPEG_CRF', '23'))
 
@@ -266,6 +268,77 @@ class VideoMaker:
 
         return img
 
+    def _add_hook_banner(self, img: Image.Image, text: str) -> Image.Image:
+        """Add a bold curiosity-hook banner above the price banner (first ~3s)."""
+        draw = ImageDraw.Draw(img)
+        font = self._get_font(52)
+
+        band_height = 110
+        band_y = self.HEIGHT - band_height - 140  # just above price banner
+
+        # Measure wrapped text (up to 2 lines)
+        words = text.split()
+        lines, current = [], ''
+        for word in words:
+            candidate = f"{current} {word}".strip()
+            bbox = draw.textbbox((0, 0), candidate, font=font)
+            if bbox[2] - bbox[0] > self.WIDTH - 80 and current:
+                lines.append(current); current = word
+            else:
+                current = candidate
+        if current:
+            lines.append(current)
+        lines = lines[:2]
+
+        total_h = len(lines) * 60
+        band_h = max(band_height, total_h + 30)
+        band_y = self.HEIGHT - band_h - 140
+
+        draw.rectangle(
+            [(20, band_y), (self.WIDTH - 20, band_y + band_h)],
+            fill=(255, 0, 0), outline=(255, 255, 0), width=3
+        )
+        start_y = band_y + (band_h - total_h) // 2
+        for i, line in enumerate(lines):
+            bbox = draw.textbbox((0, 0), line, font=font)
+            tx = (self.WIDTH - (bbox[2] - bbox[0])) // 2
+            draw.text((tx, start_y + i * 60), line, font=font, fill=(255, 255, 255))
+        return img
+
+    def _add_end_cta(self, img: Image.Image, listing_id: str) -> Image.Image:
+        """Add end-card CTA on the last slide — no seller info."""
+        draw = ImageDraw.Draw(img)
+        font = self._get_font(44)
+
+        text = f"{self.CTA_TEXT}  {listing_id}"
+        words = text.split()
+        lines, current = [], ''
+        for word in words:
+            candidate = f"{current} {word}".strip()
+            bbox = draw.textbbox((0, 0), candidate, font=font)
+            if bbox[2] - bbox[0] > self.WIDTH - 80 and current:
+                lines.append(current); current = word
+            else:
+                current = candidate
+        if current:
+            lines.append(current)
+        lines = lines[:2]
+
+        total_h = len(lines) * 55
+        band_h = total_h + 40
+        band_y = self.HEIGHT - band_h - 160  # above price banner area
+
+        draw.rectangle(
+            [(20, band_y), (self.WIDTH - 20, band_y + band_h)],
+            fill=(0, 0, 0, 210), outline=(0, 229, 255), width=2
+        )
+        start_y = band_y + (band_h - total_h) // 2
+        for i, line in enumerate(lines):
+            bbox = draw.textbbox((0, 0), line, font=font)
+            tx = (self.WIDTH - (bbox[2] - bbox[0])) // 2
+            draw.text((tx, start_y + i * 55), line, font=font, fill=(255, 255, 255))
+        return img
+
     def get_comment_hook(self, listing_id: str) -> tuple:
         """Pick a random Amharic+English comment-bait hook per listing."""
         import random
@@ -344,7 +417,9 @@ class VideoMaker:
         price_etb: int,
         listing_id: str,
         index: int,
-        title_text: Optional[str] = None
+        title_text: Optional[str] = None,
+        hook_text: Optional[str] = None,
+        cta: bool = False
     ) -> str:
         """Create a single slide frame."""
         try:
@@ -385,6 +460,10 @@ class VideoMaker:
             bg = self._add_listing_id(bg, listing_id)
             if index == 0 and title_text:
                 bg = self._add_title_hook(bg, title_text)
+            if hook_text:
+                bg = self._add_hook_banner(bg, hook_text)
+            if cta:
+                bg = self._add_end_cta(bg, listing_id)
 
             # Save frame
             frame_path = os.path.join(self.temp_dir, f'frame_{index:04d}.jpg')
@@ -427,13 +506,21 @@ class VideoMaker:
             logger.error("No images provided")
             return None
 
-        # Create frames — badge + price banner + title hook on first frame
+        # Create frames — badge + price banner + title hook on first frame,
+        # curiosity hook on first ~3s, CTA on last slide
         car_name = f'{make} {model}'.strip() or 'Car'
         title_text = f'{car_name} — {price_etb:,} ETB' if price_etb else car_name
+        num_frames = min(len(image_paths), 5)
+        hook_slides = max(1, int(3.0 / self.SLIDE_DURATION + 0.999))  # ~3s
         frame_paths = []
         for i, img_path in enumerate(image_paths[:5]):  # Max 5 images
-            frame_path = self._create_slide(img_path, price_etb, listing_id, i,
-                                            title_text=title_text if i == 0 else None)
+            is_last = (i == num_frames - 1)
+            frame_path = self._create_slide(
+                img_path, price_etb, listing_id, i,
+                title_text=title_text if i == 0 else None,
+                hook_text=self.HOOK_TEXT if i < hook_slides else None,
+                cta=is_last
+            )
             if frame_path:
                 frame_paths.append(frame_path)
 
@@ -453,8 +540,16 @@ class VideoMaker:
                 f.write(f"file '{frame_paths[-1]}'\n")
 
             # Optional background music — random track from MUSIC_DIR,
-            # random start offset, 1s fade-out at video end
+            # random start offset, fade in/out
             music_path, music_offset = self._pick_music()
+            video_secs = len(frame_paths) * self.SLIDE_DURATION
+            total_frames = max(1, int(video_secs * 30))
+            # Subtle Ken-Burns zoom: 1.0 → 1.15 across the whole clip
+            vf = (
+                f"fps=30,zoompan=z='1+0.15*min(on\\,{total_frames})/{total_frames}'"
+                f":x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+                f":d=1:s={self.WIDTH}x{self.HEIGHT}:fps=30"
+            )
             cmd = [
                 'ffmpeg',
                 '-y',  # Overwrite output
@@ -464,15 +559,12 @@ class VideoMaker:
             ]
             if music_path:
                 cmd += ['-stream_loop', '-1', '-ss', str(music_offset), '-i', music_path]
-            cmd += [
-                '-vf', 'fps=30',  # TikTok requires 23-60fps; concat durations hold each slide
-            ]
+            cmd += ['-vf', vf]
             if music_path:
-                video_secs = len(frame_paths) * self.SLIDE_DURATION
                 fade_start = max(0.0, video_secs - 1.0)
                 cmd += [
                     '-map', '0:v', '-map', '1:a',
-                    '-af', f'volume=0.3,afade=t=out:st={fade_start:.2f}:d=1',
+                    '-af', f'volume=0.3,afade=t=in:st=0:d=0.5,afade=t=out:st={fade_start:.2f}:d=1',
                     '-c:a', 'aac', '-b:a', '128k',
                     '-shortest',
                 ]
@@ -511,7 +603,7 @@ class VideoMaker:
         import random
         music_dir = os.getenv(
             'VIDEO_MUSIC_DIR',
-            os.path.join(os.path.dirname(os.path.abspath(__file__)), 'music')
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets', 'trending_audio')
         )
         if not os.path.isdir(music_dir):
             return None, 0

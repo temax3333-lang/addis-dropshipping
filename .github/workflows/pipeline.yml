@@ -58,7 +58,9 @@ jobs:
           GOOGLE_SHEET_LEADS_TAB=Leads
           VIDEO_WIDTH=1080
           VIDEO_HEIGHT=1920
-          VIDEO_SLIDE_DURATION=2
+          VIDEO_SLIDE_DURATION=1.6
+          VIDEO_HOOK_TEXT=${{ secrets.VIDEO_HOOK_TEXT }}
+          VIDEO_CTA_TEXT=${{ secrets.VIDEO_CTA_TEXT }}
           FFMPEG_PRESET=medium
           FFMPEG_CRF=23
           VIDEO_BADGE_TEXT=VERIFIED DEAL • ADDIS ABABA
