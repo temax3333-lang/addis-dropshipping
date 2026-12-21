@@ -661,6 +661,16 @@ class DelalaOrchestrator:
             new_listings.append((listing, key))
         logger.info(f"After dedup: {len(new_listings)} new listings ({len(all_listings) - len(new_listings)} already processed)")
 
+        # Priority: new cars first (recent model year), used cars fill remaining slots
+        new_car_min_year = int(os.getenv('NEW_CAR_MIN_YEAR', '2024'))
+        new_car_listings = [x for x in new_listings if (x[0].get('year') or 0) >= new_car_min_year]
+        used_car_listings = [x for x in new_listings if (x[0].get('year') or 0) < new_car_min_year]
+        if new_car_listings:
+            logger.info(f"New-car priority: {len(new_car_listings)} new cars (year >= {new_car_min_year}), {len(used_car_listings)} used")
+            new_listings = new_car_listings + used_car_listings
+        else:
+            logger.info(f"No new cars this run — posting {len(used_car_listings)} used cars")
+
         processed = 0
         sent_count = 0
         for listing, key in new_listings:
