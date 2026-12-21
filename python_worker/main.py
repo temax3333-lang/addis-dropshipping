@@ -10,6 +10,7 @@ import logging
 import json
 import random
 import re
+import subprocess
 from typing import List, Dict, Optional
 from datetime import datetime
 from pathlib import Path
@@ -341,6 +342,9 @@ class DelalaOrchestrator:
         new_dir = f'/tmp/car_images/{listing_id}'
         old_dir = f'/tmp/car_images/{old_temp_id}'
 
+        if listing.get('media_type') == 'video' and listing.get('video_path'):
+            return await self._process_video_listing(listing, listing_id)
+
         if os.path.exists(old_dir):
             os.rename(old_dir, new_dir)
             listing['image_paths'] = [
@@ -394,6 +398,83 @@ class DelalaOrchestrator:
                 os.remove(video_path)
             except:
                 pass
+
+        return listing
+
+    async def _process_video_listing(self, listing: Dict, listing_id: str) -> Dict:
+        """Process a raw phone-shot video listing: trim/normalize, upload, post."""
+        self.sheets_writer.append_to_inventory(listing)
+
+        safe_id = listing_id.replace('#', '')
+        source_path = listing['video_path']
+        trimmed_path = f'/tmp/videos/{safe_id}.mp4'
+        os.makedirs('/tmp/videos', exist_ok=True)
+
+        # Probe whether the source has an audio stream
+        probe = subprocess.run(
+            ['ffprobe', '-v', 'error', '-select_streams', 'a',
+             '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', source_path],
+            capture_output=True, text=True
+        )
+        has_audio = 'audio' in probe.stdout
+
+        music_dir = Path(__file__).parent / 'assets' / 'trending_audio'
+        music_track = None
+        if not has_audio and music_dir.is_dir():
+            tracks = sorted(music_dir.glob('*.mp3'))
+            if tracks:
+                music_track = tracks[random.randrange(len(tracks))]
+
+        # Inputs first: source video (trimmed to ~15s) + optional music bed
+        cmd = ['ffmpeg', '-y', '-i', source_path, '-t', os.getenv('VIDEO_TRIM_SECONDS', '15')]
+        if music_track:
+            cmd += ['-stream_loop', '-1', '-i', str(music_track)]
+
+        # Output options
+        cmd += [
+            '-vf', 'fps=30,scale=1080:1920:force_original_aspect_ratio=decrease,'
+                   'pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black',
+            '-c:v', 'libx264', '-preset', 'fast', '-crf', '23',
+        ]
+        if has_audio:
+            cmd += ['-c:a', 'aac', '-b:a', '128k']
+        elif music_track:
+            cmd += [
+                '-filter_complex',
+                '[1:a]volume=0.3,afade=t=out:st=13.5:d=1.5[a]',
+                '-map', '0:v', '-map', '[a]',
+                '-c:a', 'aac', '-b:a', '128k', '-shortest'
+            ]
+        else:
+            cmd += ['-an']
+        cmd += ['-movflags', '+faststart', trimmed_path]
+
+        logger.info(f"Trimming video for {listing_id}: has_audio={has_audio}")
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0:
+            logger.error(f"ffmpeg failed for {listing_id}: {result.stderr[-500:]}")
+            return listing
+
+        # Upload to Neon Object Storage
+        storage_key = f"{safe_id}.mp4"
+        video_url = self.storage.upload_video(trimmed_path, storage_key)
+
+        # Send to Telegram channel
+        listing['_video_sent'] = await self.send_video_with_approval(trimmed_path, listing)
+
+        # Schedule to TikTok via Buffer
+        if video_url and self.buffer_poster.enabled:
+            caption, _ = self._build_tiktok_caption(listing)
+            await self.buffer_poster.schedule_video(video_url, caption, listing_id)
+
+        if os.getenv('ENABLE_MAKE_WEBHOOK', 'false').lower() == 'true' and video_url:
+            self.send_to_make_webhook(listing, video_url)
+
+        try:
+            os.remove(trimmed_path)
+            os.remove(source_path)
+        except Exception:
+            pass
 
         return listing
 

@@ -504,15 +504,15 @@ class TelegramCarScraper:
                 if not message.message:
                     continue
 
-                # Skip video posts — we only want photo listings
+                # Detect video posts — raw phone footage converts better on TikTok
+                is_video = False
                 if isinstance(message.media, types.MessageMediaDocument):
                     doc = message.media.document
                     mime = getattr(doc, 'mime_type', '') or ''
-                    if mime.startswith('video') or any(
+                    is_video = mime.startswith('video') or any(
                         getattr(attr, 'class_name', '') == 'DocumentAttributeVideo'
                         for attr in getattr(doc, 'attributes', [])
-                    ):
-                        continue
+                    )
 
                 text = message.message
 
@@ -529,6 +529,37 @@ class TelegramCarScraper:
                 # Generate temporary listing ID (will be replaced by main.py)
                 temp_id = f"TEMP_{message.id}"
 
+                if is_video:
+                    # Download the raw video file for direct posting
+                    try:
+                        os.makedirs('/tmp/car_videos', exist_ok=True)
+                        video_path = await self.client.download_media(
+                            message.media,
+                            file=f'/tmp/car_videos/{temp_id}.mp4'
+                        )
+                    except Exception as e:
+                        logger.error(f"Error downloading video {temp_id}: {e}")
+                        continue
+                    if not video_path:
+                        continue
+                    yield {
+                        'source': 'telegram',
+                        'channel': channel_username,
+                        'message_id': message.id,
+                        'post_url': f"https://t.me/{channel_username}/{message.id}",
+                        'raw_text': text,
+                        'seller_phone': phone,
+                        'price_etb': price,
+                        'year': year,
+                        'make': make,
+                        'model': model,
+                        'media_type': 'video',
+                        'video_path': video_path,
+                        'image_paths': [],
+                        'scraped_at': datetime.now().isoformat()
+                    }
+                    continue
+
                 # Download images
                 image_paths = await self._download_media(message, temp_id)
 
@@ -544,6 +575,8 @@ class TelegramCarScraper:
                         'year': year,
                         'make': make,
                         'model': model,
+                        'media_type': 'photo',
+                        'video_path': None,
                         'image_paths': image_paths,
                         'scraped_at': datetime.now().isoformat()
                     }
