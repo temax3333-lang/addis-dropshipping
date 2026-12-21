@@ -296,6 +296,22 @@ class DelalaOrchestrator:
         )
         return caption, hashtags
 
+    def _build_growth_caption(self) -> str:
+        """Simple organic caption for stock-footage growth posts — no price, no CTA."""
+        captions = [
+            "🚗 Addis Ababa traffic never sleeps",
+            "POV: car spotting in Ethiopia",
+            "The roads of Addis 🏙️",
+            "Car culture in Ethiopia hits different",
+            "Weekend drive vibes 🚗💨",
+            "Addis Ababa, we outside",
+            "Smooth rides only",
+            "Ethiopian roads, Ethiopian cars",
+            "That new car smell never fades",
+            "CarTok Ethiopia 🇪🇹",
+        ]
+        return random.choice(captions) + "\n\n#CarTok #Ethiopia #AddisAbaba #CarCommunity #FYP"
+
     def send_to_make_webhook(self, listing: Dict, video_url: str) -> bool:
         """Send listing data and video URL to Make.com webhook for TikTok posting."""
         webhook_url = os.getenv('MAKE_WEBHOOK_URL')
@@ -401,9 +417,11 @@ class DelalaOrchestrator:
 
         return listing
 
-    async def _process_video_listing(self, listing: Dict, listing_id: str) -> Dict:
-        """Process a raw phone-shot video listing: trim/normalize, upload, post."""
-        self.sheets_writer.append_to_inventory(listing)
+    async def _process_video_listing(self, listing: Dict, listing_id: str, growth: bool = False) -> Dict:
+        """Process a raw video: trim/normalize, upload, post. growth=True skips
+        Sheets inventory + TG channel and uses an organic caption."""
+        if not growth:
+            self.sheets_writer.append_to_inventory(listing)
 
         safe_id = listing_id.replace('#', '')
         source_path = listing['video_path']
@@ -459,12 +477,13 @@ class DelalaOrchestrator:
         storage_key = f"{safe_id}.mp4"
         video_url = self.storage.upload_video(trimmed_path, storage_key)
 
-        # Send to Telegram channel
-        listing['_video_sent'] = await self.send_video_with_approval(trimmed_path, listing)
+        # Send to Telegram channel (real listings only — stock clips stay off-channel)
+        if not growth:
+            listing['_video_sent'] = await self.send_video_with_approval(trimmed_path, listing)
 
         # Schedule to TikTok via Buffer
         if video_url and self.buffer_poster.enabled:
-            caption, _ = self._build_tiktok_caption(listing)
+            caption = self._build_growth_caption() if growth else self._build_tiktok_caption(listing)[0]
             await self.buffer_poster.schedule_video(video_url, caption, listing_id)
 
         if os.getenv('ENABLE_MAKE_WEBHOOK', 'false').lower() == 'true' and video_url:
@@ -477,6 +496,39 @@ class DelalaOrchestrator:
             pass
 
         return listing
+
+    async def _generate_growth_posts(self, count: int):
+        """Create `count` organic growth posts from royalty-free stock footage
+        (Mixkit, free license). These build reach; ad posts convert it."""
+        urls_file = Path(__file__).parent / 'assets' / 'stock_footage' / 'urls.txt'
+        if not urls_file.exists():
+            return
+        urls = [u.strip() for u in urls_file.read_text().splitlines() if u.strip()]
+        if not urls:
+            return
+
+        for i in range(count):
+            url = urls[(i + random.randrange(len(urls))) % len(urls)]
+            try:
+                async with httpx.AsyncClient(timeout=120, follow_redirects=True) as client:
+                    resp = await client.get(url)
+                    resp.raise_for_status()
+                tmp_path = f'/tmp/stock_clip_{random.randint(100000, 999999)}.mp4'
+                with open(tmp_path, 'wb') as f:
+                    f.write(resp.content)
+
+                listing_id = self.id_generator.next_id()
+                listing = {
+                    'source': 'stock',
+                    'media_type': 'video',
+                    'video_path': tmp_path,
+                    'make': '', 'model': '', 'year': 0,
+                    'location': 'Addis Ababa',
+                }
+                await self._process_video_listing(listing, listing_id, growth=True)
+                logger.info(f"Growth post {listing_id} scheduled from {url.rsplit('/', 1)[-1]}")
+            except Exception as e:
+                logger.error(f"Error generating growth post: {e}")
 
     @staticmethod
     def _dedup_key(listing: Dict) -> Optional[str]:
@@ -551,6 +603,12 @@ class DelalaOrchestrator:
                     sent_count += 1
             except Exception as e:
                 logger.error(f"Error processing listing: {e}")
+
+        # Organic growth posts from stock footage (Mixkit) — builds reach for the ads
+        growth_count = int(os.getenv('GROWTH_POSTS_PER_RUN', '5'))
+        if growth_count > 0:
+            logger.info(f"Generating {growth_count} stock-footage growth posts")
+            await self._generate_growth_posts(growth_count)
 
         # Personal reminder in Saved Messages when new videos are ready
         if sent_count > 0 and self.tg_client:
