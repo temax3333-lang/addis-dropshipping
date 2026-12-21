@@ -312,6 +312,38 @@ class DelalaOrchestrator:
         ]
         return random.choice(captions) + "\n\n#CarTok #Ethiopia #AddisAbaba #CarCommunity #FYP"
 
+    def _make_growth_overlay(self, text: str) -> str:
+        """Render a transparent PNG text card for ffmpeg overlay (first 3s hook)."""
+        from PIL import Image, ImageDraw, ImageFont
+        text = text.split('\n')[0].encode('ascii', 'ignore').decode().strip(' .')
+        img = Image.new('RGBA', (1080, 320), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        try:
+            font = ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', 64)
+        except Exception:
+            font = ImageFont.load_default()
+        words, lines, cur = text.split(), [], ''
+        for w in words:
+            cand = (cur + ' ' + w).strip()
+            if d.textlength(cand, font=font) > 940 and cur:
+                lines.append(cur); cur = w
+            else:
+                cur = cand
+        if cur:
+            lines.append(cur)
+        heights = [d.textbbox((0, 0), ln, font=font)[3] - d.textbbox((0, 0), ln, font=font)[1] for ln in lines[:2]]
+        total_h = sum(heights) + 18 * (len(lines[:2]) - 1) + 48
+        d.rounded_rectangle([40, 20, 1040, 20 + total_h], radius=24, fill=(0, 0, 0, 170))
+        y = 44
+        for ln in lines[:2]:
+            bb = d.textbbox((0, 0), ln, font=font)
+            tw = bb[2] - bb[0]
+            d.text(((1080 - tw) / 2, y), ln, font=font, fill=(255, 255, 255, 255))
+            y += bb[3] - bb[1] + 18
+        path = f'/tmp/growth_overlay_{random.randint(100000, 999999)}.png'
+        img.save(path)
+        return path
+
     def send_to_make_webhook(self, listing: Dict, video_url: str) -> bool:
         """Send listing data and video URL to Make.com webhook for TikTok posting."""
         webhook_url = os.getenv('MAKE_WEBHOOK_URL')
@@ -428,13 +460,19 @@ class DelalaOrchestrator:
         trimmed_path = f'/tmp/videos/{safe_id}.mp4'
         os.makedirs('/tmp/videos', exist_ok=True)
 
-        # Probe whether the source has an audio stream
-        probe = subprocess.run(
-            ['ffprobe', '-v', 'error', '-select_streams', 'a',
-             '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', source_path],
-            capture_output=True, text=True
-        )
-        has_audio = 'audio' in probe.stdout
+        # Probe audio stream + duration (ffprobe failure -> treat as silent)
+        trim = float(os.getenv('VIDEO_TRIM_SECONDS', '15'))
+        try:
+            probe = subprocess.run(
+                ['ffprobe', '-v', 'error', '-print_format', 'json',
+                 '-show_format', '-show_streams', source_path],
+                capture_output=True, text=True, timeout=60
+            )
+            info = json.loads(probe.stdout or '{}')
+            has_audio = any(s.get('codec_type') == 'audio' for s in info.get('streams', []))
+            dur = min(float(info.get('format', {}).get('duration') or trim), trim)
+        except Exception:
+            has_audio, dur = False, trim
 
         music_dir = Path(__file__).parent / 'assets' / 'trending_audio'
         music_track = None
@@ -443,31 +481,55 @@ class DelalaOrchestrator:
             if tracks:
                 music_track = tracks[random.randrange(len(tracks))]
 
-        # Inputs first: source video (trimmed to ~15s) + optional music bed
-        cmd = ['ffmpeg', '-y', '-i', source_path, '-t', os.getenv('VIDEO_TRIM_SECONDS', '15')]
+        # Inputs: source video (trimmed) + optional music bed + optional text overlay
+        cmd = ['ffmpeg', '-y', '-i', source_path, '-t', str(trim)]
+        music_idx = overlay_idx = None
         if music_track:
+            music_idx = 1
             cmd += ['-stream_loop', '-1', '-i', str(music_track)]
+        overlay_path = listing.get('overlay_path')
+        if overlay_path:
+            overlay_idx = 2 if music_track else 1
+            cmd += ['-loop', '1', '-i', overlay_path]
 
-        # Output options
-        cmd += [
-            '-vf', 'fps=30,scale=1080:1920:force_original_aspect_ratio=decrease,'
-                   'pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black',
-            '-c:v', 'libx264', '-preset', 'fast', '-crf', '23',
-        ]
-        if has_audio:
-            cmd += ['-c:a', 'aac', '-b:a', '128k']
+        vbase = ('fps=30,scale=1080:1920:force_original_aspect_ratio=decrease,'
+                 'pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=black')
+        fade_st = max(dur - 1.5, 0)
+
+        if overlay_path:
+            # Growth edit: hook text first 3s + gold progress bar + music bed
+            fc = [
+                f"[0:v]{vbase}[v0]",
+                f"[v0][{overlay_idx}:v]overlay=(W-w)/2:1300:enable='lt(t,3)'[v1]",
+                f"[v1]drawbox=x=0:y=ih-14:w='iw*min(t\\,{dur:.2f})/{dur:.2f}':h=14:color=0xFFD700:t=fill[vout]",
+            ]
+            maps = ['[vout]']
+            if music_track:
+                fc.append(f"[{music_idx}:a]volume=0.3,afade=t=out:st={fade_st:.2f}:d=1.5[a]")
+                maps.append('[a]')
+            elif has_audio:
+                maps.append('0:a?')
+            cmd += ['-filter_complex', ';'.join(fc)]
+            for m in maps:
+                cmd += ['-map', m]
+            cmd += ['-c:v', 'libx264', '-preset', 'fast', '-crf', '23', '-shortest']
+            cmd += ['-c:a', 'aac', '-b:a', '128k'] if (has_audio or music_track) else ['-an']
+        elif has_audio:
+            cmd += ['-vf', vbase, '-c:v', 'libx264', '-preset', 'fast', '-crf', '23',
+                    '-c:a', 'aac', '-b:a', '128k']
         elif music_track:
             cmd += [
+                '-vf', vbase, '-c:v', 'libx264', '-preset', 'fast', '-crf', '23',
                 '-filter_complex',
-                '[1:a]volume=0.3,afade=t=out:st=13.5:d=1.5[a]',
+                f'[{music_idx}:a]volume=0.3,afade=t=out:st={fade_st:.2f}:d=1.5[a]',
                 '-map', '0:v', '-map', '[a]',
                 '-c:a', 'aac', '-b:a', '128k', '-shortest'
             ]
         else:
-            cmd += ['-an']
-        cmd += ['-movflags', '+faststart', trimmed_path]
+            cmd += ['-vf', vbase, '-c:v', 'libx264', '-preset', 'fast', '-crf', '23', '-an']
+        cmd += ['-t', f'{dur:.2f}', '-movflags', '+faststart', trimmed_path]
 
-        logger.info(f"Trimming video for {listing_id}: has_audio={has_audio}")
+        logger.info(f"Trimming video for {listing_id}: has_audio={has_audio} dur={dur:.1f}s")
         result = subprocess.run(cmd, capture_output=True, text=True)
         if result.returncode != 0:
             logger.error(f"ffmpeg failed for {listing_id}: {result.stderr[-500:]}")
@@ -483,7 +545,10 @@ class DelalaOrchestrator:
 
         # Schedule to TikTok via Buffer
         if video_url and self.buffer_poster.enabled:
-            caption = self._build_growth_caption() if growth else self._build_tiktok_caption(listing)[0]
+            caption = (listing.get('_growth_caption') if growth
+                       else self._build_tiktok_caption(listing)[0])
+            if not caption:
+                caption = self._build_growth_caption()
             await self.buffer_poster.schedule_video(video_url, caption, listing_id)
 
         if os.getenv('ENABLE_MAKE_WEBHOOK', 'false').lower() == 'true' and video_url:
@@ -492,6 +557,8 @@ class DelalaOrchestrator:
         try:
             os.remove(trimmed_path)
             os.remove(source_path)
+            if listing.get('overlay_path'):
+                os.remove(listing['overlay_path'])
         except Exception:
             pass
 
@@ -518,10 +585,13 @@ class DelalaOrchestrator:
                     f.write(resp.content)
 
                 listing_id = self.id_generator.next_id()
+                caption = self._build_growth_caption()
                 listing = {
                     'source': 'stock',
                     'media_type': 'video',
                     'video_path': tmp_path,
+                    'overlay_path': self._make_growth_overlay(caption),
+                    '_growth_caption': caption,
                     'make': '', 'model': '', 'year': 0,
                     'location': 'Addis Ababa',
                 }
