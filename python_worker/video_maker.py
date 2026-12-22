@@ -471,13 +471,12 @@ class VideoMaker:
             # Paste main image onto background
             bg.paste(main_img, (main_x, main_y))
 
-            # Overlays: badge + price banner every slide; listing ID only on
-            # first frame (comment target) and last frame (with CTA)
+            # Overlays: badge + price banner every slide. The listing ID only
+            # appears inside the end-card CTA band (legible, paired with the
+            # comment instruction) and in the caption — never as a tiny stamp.
             bg = self._add_badge(bg)
             if price_etb:
                 bg = self._add_price_banner(bg, price_etb)
-            if index == 0 or cta:
-                bg = self._add_listing_id(bg, listing_id)
             if index == 0 and title_text:
                 bg = self._add_title_hook(bg, title_text)
             if hook_text:
