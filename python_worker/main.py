@@ -286,15 +286,54 @@ class DelalaOrchestrator:
         base_tags = [t for t in all_tags if t not in car_tags]
         hashtags = ' '.join((car_tags + base_tags)[:5])
         price = listing.get('price_etb') or 0
-        price_tag = f"{price:,} ETB" if price else "Price on DM"
+        price_tag = f"{price:,} ETB" if price else "Price in comments"
         # Lead with price — it's the hook that stops the scroll
         caption = (
             f"🚗 {price_tag} — {car_name} ({listing.get('year') or 2020})\n"
             f"📍 {listing.get('location', 'Addis Ababa')}\n"
-            f"💬 DM for details & test drive 📩\n\n"
+            f"💬 Comment {listing.get('listing_id', '')} — is this a fair price for a {car_name} in Addis? 👇\n\n"
             f"{hashtags}"
         )
         return caption, hashtags
+
+    async def _generate_voiceover(self, listing: Dict, listing_id: str) -> Optional[str]:
+        """Generate a short TTS voiceover via edge-tts (free, no API key).
+        Amharic by default for the local audience; VOICEOVER_LANG=en for English.
+        Returns path to mp3 or None on any failure (video still renders)."""
+        if os.getenv('VOICEOVER_ENABLED', 'true').lower() != 'true':
+            return None
+        try:
+            import edge_tts
+        except ImportError:
+            logger.warning("edge-tts not installed — skipping voiceover")
+            return None
+
+        make = listing.get('make', '')
+        model = listing.get('model', '')
+        car_name = f"{make} {model}".strip() or 'car'
+        year = listing.get('year') or 0
+        price = listing.get('price_etb') or 0
+        safe_id = listing_id.replace('#', '')
+        path = f'/tmp/vo_{safe_id}.mp3'
+
+        if os.getenv('VOICEOVER_LANG', 'am').lower() == 'en':
+            voice = os.getenv('VOICEOVER_VOICE', 'en-US-AndrewNeural')
+            price_txt = f"{price:,} Birr" if price else 'a great price'
+            script = (f"Just listed in Addis Ababa! A {year or 'clean'} {car_name} "
+                      f"at {price_txt}. Comment below for full details!")
+        else:
+            voice = os.getenv('VOICEOVER_VOICE', 'am-ET-AmehaNeural')
+            price_txt = f"{price:,}" if price else 'ምርጥ'
+            script = (f"አዲስ አበባ! {year or ''} {car_name} ለ {price_txt} ብር ቀርቧል። "
+                      f"ሙሉ ዝርዝሩን ለማየት ኮሜንት ላይ ይጻፉ!")
+
+        try:
+            await edge_tts.Communicate(script, voice).save(path)
+            logger.info(f"Voiceover generated ({voice}): {script[:60]}...")
+            return path
+        except Exception as e:
+            logger.warning(f"Voiceover generation failed: {e}")
+            return None
 
     def _build_growth_caption(self) -> str:
         """Simple organic caption for stock-footage growth posts — no price, no CTA."""
@@ -415,6 +454,7 @@ class DelalaOrchestrator:
         video_path = f'/tmp/videos/{safe_id}.mp4'
         os.makedirs('/tmp/videos', exist_ok=True)
 
+        vo_path = await self._generate_voiceover(listing, listing_id)
         video_result = self.video_maker.create_video(
             image_paths,
             price_etb,
@@ -422,8 +462,14 @@ class DelalaOrchestrator:
             video_path,
             make=listing.get('make', ''),
             model=listing.get('model', ''),
-            year=listing.get('year') or 0
+            year=listing.get('year') or 0,
+            voiceover_path=vo_path
         )
+        if vo_path:
+            try:
+                os.remove(vo_path)
+            except Exception:
+                pass
 
         if video_result:
             # Upload to Neon Object Storage

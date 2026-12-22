@@ -30,8 +30,8 @@ class VideoMaker:
     # Configuration
     SLIDE_DURATION = float(os.getenv('VIDEO_SLIDE_DURATION', '1.6'))
     BADGE_TEXT = os.getenv('VIDEO_BADGE_TEXT', 'VERIFIED DEAL • ADDIS ABABA')
-    HOOK_TEXT = os.getenv('VIDEO_HOOK_TEXT') or 'ADDIS DEAL ALERT — CHECK THE PRICE'
-    CTA_TEXT = os.getenv('VIDEO_CTA_TEXT') or 'DM our Telegram Bot in Bio for Viewing'
+    HOOK_TEXT = os.getenv('VIDEO_HOOK_TEXT')  # if unset, rotate templates per video
+    CTA_TEXT = os.getenv('VIDEO_CTA_TEXT') or 'Comment the ID below for full details'
     FFMPEG_PRESET = os.getenv('FFMPEG_PRESET', 'medium')
     FFMPEG_CRF = int(os.getenv('FFMPEG_CRF', '23'))
 
@@ -339,6 +339,24 @@ class VideoMaker:
             draw.text((tx, start_y + i * 55), line, font=font, fill=(255, 255, 255))
         return img
 
+    # Rotating curiosity-hook templates (one picked per video)
+    HOOK_TEMPLATES = [
+        '👀 {year} {car} just listed in Addis Ababa',
+        '⚡ {price} ETB for this {car}? Would YOU pay it?',
+        '🚗 Clean {car} spotted in Addis!',
+        '📊 Price check: {year} {car}',
+    ]
+
+    def _pick_hook(self, make: str, model: str, price_etb: int, year: int) -> str:
+        """Pick a rotating hook template; env override wins."""
+        if self.HOOK_TEXT:
+            return self.HOOK_TEXT
+        import random
+        car = f'{make} {model}'.strip() or 'car'
+        price = f'{price_etb:,}' if price_etb else '???'
+        year_s = str(year) if year else 'New'
+        return random.choice(self.HOOK_TEMPLATES).format(car=car, price=price, year=year_s)
+
     def get_comment_hook(self, listing_id: str) -> tuple:
         """Pick a random Amharic+English comment-bait hook per listing."""
         import random
@@ -484,7 +502,8 @@ class VideoMaker:
         make: str = '',
         model: str = '',
         year: int = 0,
-        comment_hook: Optional[tuple] = None
+        comment_hook: Optional[tuple] = None,
+        voiceover_path: Optional[str] = None
     ) -> Optional[str]:
         """
         Create a slideshow video from images.
@@ -498,6 +517,7 @@ class VideoMaker:
             model: Car model (e.g., Vitz)
             year: Model year
             comment_hook: Optional (amharic, english) hook tuple for end card
+            voiceover_path: Optional path to TTS voiceover mp3 (edge-tts)
 
         Returns:
             Path to the created video or None if failed
@@ -511,14 +531,34 @@ class VideoMaker:
         car_name = f'{make} {model}'.strip() or 'Car'
         title_text = f'{car_name} — {price_etb:,} ETB' if price_etb else car_name
         num_frames = min(len(image_paths), 5)
-        hook_slides = max(1, int(3.0 / self.SLIDE_DURATION + 0.999))  # ~3s
+
+        # If a voiceover exists, sync slide pacing so the video length
+        # matches the audio (clamped 9-15s total)
+        # Concat repeats the last frame with a full slide duration, so the
+        # real slide count is num_frames + 1 — account for it in pacing.
+        effective_slides = num_frames + 1
+        slide_duration = self.SLIDE_DURATION
+        if voiceover_path and os.path.exists(voiceover_path):
+            try:
+                from mutagen.mp3 import MP3
+                vo_secs = MP3(voiceover_path).info.length
+                slide_duration = max(0.7, min(3.0, (vo_secs - 0.4) / effective_slides))
+                video_secs_target = effective_slides * slide_duration
+                video_secs_target = max(9.0, min(15.0, video_secs_target))
+                slide_duration = video_secs_target / effective_slides
+                logger.info(f"Voiceover {vo_secs:.1f}s -> slide_duration {slide_duration:.2f}s")
+            except Exception as e:
+                logger.warning(f"Could not probe voiceover duration: {e}")
+
+        hook_slides = max(1, int(3.0 / slide_duration + 0.999))  # ~3s
+        hook_text = self._pick_hook(make, model, price_etb, year)
         frame_paths = []
         for i, img_path in enumerate(image_paths[:5]):  # Max 5 images
             is_last = (i == num_frames - 1)
             frame_path = self._create_slide(
                 img_path, price_etb, listing_id, i,
                 title_text=title_text if i == 0 else None,
-                hook_text=self.HOOK_TEXT if i < hook_slides else None,
+                hook_text=hook_text if i < hook_slides else None,
                 cta=is_last
             )
             if frame_path:
@@ -535,14 +575,15 @@ class VideoMaker:
             with open(concat_file, 'w') as f:
                 for frame_path in frame_paths:
                     f.write(f"file '{frame_path}'\n")
-                    f.write(f"duration {self.SLIDE_DURATION}\n")
-                # Add last frame with explicit duration
+                    f.write(f"duration {slide_duration}\n")
+                # Repeat last frame — concat demuxer gives it the previous
+                # slide's duration, so total = (num_frames + 1) * slide_duration
                 f.write(f"file '{frame_paths[-1]}'\n")
 
             # Optional background music — random track from MUSIC_DIR,
             # random start offset, fade in/out
             music_path, music_offset = self._pick_music()
-            video_secs = len(frame_paths) * self.SLIDE_DURATION
+            video_secs = (len(frame_paths) + 1) * slide_duration
             total_frames = max(1, int(video_secs * 30))
             # Subtle Ken-Burns zoom: 1.0 → 1.15 across the whole clip
             vf = (
@@ -559,8 +600,25 @@ class VideoMaker:
             ]
             if music_path:
                 cmd += ['-stream_loop', '-1', '-ss', str(music_offset), '-i', music_path]
+            if voiceover_path and os.path.exists(voiceover_path):
+                cmd += ['-i', voiceover_path]
             cmd += ['-vf', vf]
-            if music_path:
+
+            if voiceover_path and os.path.exists(voiceover_path):
+                # Voiceover (full volume) ducked over quiet music bed, padded
+                # to exact video length so audio never cuts early
+                vo_idx = 2 if music_path else 1
+                cmd += [
+                    '-filter_complex',
+                    f'[{vo_idx}:a]volume=1.0,afade=t=in:st=0:d=0.2,'
+                    f'afade=t=out:st={max(0.0, video_secs - 0.5):.2f}:d=0.5,'
+                    f'apad=whole_dur={video_secs:.2f}[vo];'
+                    + (f'[1:a]volume=0.12[m];[vo][m]amix=inputs=2:duration=first[a]'
+                       if music_path else '[vo]anull[a]'),
+                    '-map', '0:v', '-map', '[a]',
+                    '-c:a', 'aac', '-b:a', '128k',
+                ]
+            elif music_path:
                 fade_start = max(0.0, video_secs - 1.0)
                 cmd += [
                     '-map', '0:v', '-map', '1:a',
