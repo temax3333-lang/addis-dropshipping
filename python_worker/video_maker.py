@@ -31,7 +31,7 @@ class VideoMaker:
     SLIDE_DURATION = float(os.getenv('VIDEO_SLIDE_DURATION', '1.6'))
     BADGE_TEXT = os.getenv('VIDEO_BADGE_TEXT', 'ADDIS CAR MARKET')
     HOOK_TEXT = os.getenv('VIDEO_HOOK_TEXT')  # if unset, rotate templates per video
-    CTA_TEXT = os.getenv('VIDEO_CTA_TEXT') or 'Comment the ID below for full details'
+    CTA_TEXT = os.getenv('VIDEO_CTA_TEXT') or 'Comment the ID below for full specs'
     FFMPEG_PRESET = os.getenv('FFMPEG_PRESET', 'medium')
     FFMPEG_CRF = int(os.getenv('FFMPEG_CRF', '23'))
 

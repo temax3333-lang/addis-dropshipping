@@ -288,10 +288,11 @@ class DelalaOrchestrator:
         price = listing.get('price_etb') or 0
         price_tag = f"{price:,} ETB" if price else "Price in comments"
         # Lead with price — it's the hook that stops the scroll
+        # ID goes on line 2 — visible without expanding "more" on TikTok
         caption = (
             f"🚗 {price_tag} — {car_name} ({listing.get('year') or 2020})\n"
-            f"📍 {listing.get('location', 'Addis Ababa')}\n"
-            f"💬 Comment {listing.get('listing_id', '')} — is this a fair price for a {car_name} in Addis? 👇\n\n"
+            f"{listing.get('listing_id', '')} 📍 {listing.get('location', 'Addis Ababa')}\n"
+            f"💬 Comment {listing.get('listing_id', '')} for full specs — is this a fair price in Addis? 👇\n\n"
             f"{hashtags}"
         )
         return caption, hashtags
