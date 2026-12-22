@@ -471,11 +471,13 @@ class VideoMaker:
             # Paste main image onto background
             bg.paste(main_img, (main_x, main_y))
 
-            # Overlays: badge + listing ID on every slide; price banner only if known
+            # Overlays: badge + price banner every slide; listing ID only on
+            # first frame (comment target) and last frame (with CTA)
             bg = self._add_badge(bg)
             if price_etb:
                 bg = self._add_price_banner(bg, price_etb)
-            bg = self._add_listing_id(bg, listing_id)
+            if index == 0 or cta:
+                bg = self._add_listing_id(bg, listing_id)
             if index == 0 and title_text:
                 bg = self._add_title_hook(bg, title_text)
             if hook_text:
