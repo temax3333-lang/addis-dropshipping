@@ -621,8 +621,9 @@ class DelalaOrchestrator:
         if not urls:
             return
 
-        for i in range(count):
-            url = urls[(i + random.randrange(len(urls))) % len(urls)]
+        # Sample without replacement — never repeat a clip within a run
+        picked = random.sample(urls, min(count, len(urls)))
+        for url in picked:
             try:
                 async with httpx.AsyncClient(timeout=120, follow_redirects=True) as client:
                     resp = await client.get(url)
@@ -646,6 +647,15 @@ class DelalaOrchestrator:
                 logger.info(f"Growth post {listing_id} scheduled from {url.rsplit('/', 1)[-1]}")
             except Exception as e:
                 logger.error(f"Error generating growth post: {e}")
+
+    @staticmethod
+    def _text_dedup_key(listing: Dict) -> Optional[str]:
+        """Hash of normalized post text — catches the same listing reposted
+        across multiple channels (different message_ids, same content)."""
+        import hashlib
+        text = listing.get('raw_text') or ''
+        norm = re.sub(r'\s+', ' ', re.sub(r'[^\w\s]', '', text.lower())).strip()[:500]
+        return 'txt:' + hashlib.md5(norm.encode()).hexdigest() if len(norm) > 20 else None
 
     @staticmethod
     def _dedup_key(listing: Dict) -> Optional[str]:
@@ -701,11 +711,15 @@ class DelalaOrchestrator:
         # Deduplicate: skip listings already processed in previous runs
         processed_keys = self.sheets_writer.load_processed_keys()
         new_listings = []
+        seen_text_keys = set()
         for listing in all_listings:
             key = self._dedup_key(listing)
-            if key and key in processed_keys:
+            tkey = self._text_dedup_key(listing)
+            if (key and key in processed_keys) or (tkey and (tkey in processed_keys or tkey in seen_text_keys)):
                 continue
-            new_listings.append((listing, key))
+            if tkey:
+                seen_text_keys.add(tkey)
+            new_listings.append((listing, key, tkey))
         logger.info(f"After dedup: {len(new_listings)} new listings ({len(all_listings) - len(new_listings)} already processed)")
 
         # Priority: new cars first (recent model year), used cars fill remaining slots
@@ -720,11 +734,13 @@ class DelalaOrchestrator:
 
         processed = 0
         sent_count = 0
-        for listing, key in new_listings:
+        for listing, key, tkey in new_listings:
             try:
                 await self.process_listing(listing)
                 if key:
                     self.sheets_writer.mark_processed(key)
+                if tkey:
+                    self.sheets_writer.mark_processed(tkey)
                 processed += 1
                 if listing.get('_video_sent'):
                     sent_count += 1
